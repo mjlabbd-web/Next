@@ -251,17 +251,23 @@ export function AdminPage() {
       });
     });
 
-    const syncInterval = window.setInterval(() => {
+    const triggerVisibleRefresh = () => {
       if (document.visibilityState !== 'visible') return;
       const wsOpen = wsRef.current?.readyState === WebSocket.OPEN;
       if (!wsOpen) {
         void fetchDashboard();
       }
-    }, 6000);
+    };
+
+    const syncInterval = window.setInterval(triggerVisibleRefresh, 4000);
+    window.addEventListener('focus', triggerVisibleRefresh);
+    document.addEventListener('visibilitychange', triggerVisibleRefresh);
 
     return () => {
       cancelled = true;
       window.clearInterval(syncInterval);
+      window.removeEventListener('focus', triggerVisibleRefresh);
+      document.removeEventListener('visibilitychange', triggerVisibleRefresh);
       if (debounceTimer) window.clearTimeout(debounceTimer);
       cleanupSupabase?.();
       if (ws) {

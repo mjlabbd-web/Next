@@ -224,6 +224,25 @@ function toPublicUser(u: StoredUser): UserAccount {
   };
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function resolveActivePlanCreatedAt(id: string, rawCreatedAt: unknown): string {
+  if (typeof rawCreatedAt === 'string' && rawCreatedAt.trim()) {
+    const parsed = Date.parse(rawCreatedAt);
+    if (Number.isFinite(parsed)) {
+      return new Date(parsed).toISOString();
+    }
+  }
+  const match = /^AP-(\d{10,})$/.exec(id);
+  if (match) {
+    const ms = Number(match[1]);
+    if (Number.isFinite(ms)) {
+      return new Date(ms).toISOString();
+    }
+  }
+  return new Date().toISOString();
+}
+
 function formatNowLabel(): string {
   return new Date().toLocaleTimeString('en-US', {
     hour: '2-digit',
@@ -423,19 +442,28 @@ class WorkerSupabaseStore {
   }
 
   private mapActivePlanRow(row: Record<string, unknown>): ActivePlan {
+    const id = String(row.id);
+    const daysCompleted = Number(row.days_completed ?? 0);
+    const cycleDays = Number(row.cycle_days);
+    const createdAt = resolveActivePlanCreatedAt(id, row.created_at);
+    const purchaseMs = Date.parse(createdAt);
+    const nextCycle = Math.min(cycleDays, daysCompleted + 1);
+    const nextClaimAt = new Date(purchaseMs + nextCycle * DAY_MS).toISOString();
     return {
-      id: String(row.id),
+      id,
       userUid: String(row.user_uid),
       planId: String(row.plan_id),
       title: String(row.title),
       image: String(row.image),
       price: Number(row.price),
       dailyIncome: Number(row.daily_income),
-      cycleDays: Number(row.cycle_days),
-      daysCompleted: Number(row.days_completed ?? 0),
+      cycleDays,
+      daysCompleted,
       totalEarned: Number(row.total_earned ?? 0),
       purchasedAt: String(row.purchased_at),
       lastClaimedAt: (row.last_claimed_at as string | null) ?? null,
+      createdAt,
+      nextClaimAt,
     };
   }
 
@@ -960,8 +988,103 @@ class WorkerSupabaseStore {
         this.getRecentLiveActivity(),
       ]);
 
-    const activePlans = (apRes.data ?? []).map((r) => this.mapActivePlanRow(r));
-    const records = (txRes.data ?? []).map((r) => this.mapTxRow(r));
+    let activePlans = (apRes.data ?? []).map((r) => this.mapActivePlanRow(r));
+    let records = (txRes.data ?? []).map((r) => this.mapTxRow(r));
+
+    // Automatically credit any completed 24-hour cycles since purchase
+    if (!stored.isBanned && activePlans.length > 0) {
+      const nowMs = Date.now();
+      let totalAutoCredit = 0;
+      const newRecords: TransactionRecord[] = [];
+      const settledPlans: ActivePlan[] = [];
+
+      for (const ap of activePlans) {
+        if (ap.daysCompleted >= ap.cycleDays) {
+          settledPlans.push(ap);
+          continue;
+        }
+        const purchaseMs = Date.parse(ap.createdAt || '') || nowMs;
+        const elapsedCycles = Math.min(
+          ap.cycleDays,
+          Math.max(0, Math.floor((nowMs - purchaseMs) / DAY_MS))
+        );
+        if (elapsedCycles <= ap.daysCompleted) {
+          settledPlans.push(ap);
+          continue;
+        }
+        const dueDays = elapsedCycles - ap.daysCompleted;
+        const creditAmount = Number((ap.dailyIncome * dueDays).toFixed(2));
+        const nextTotalEarned = Number((ap.totalEarned + creditAmount).toFixed(2));
+        const nowLabel = formatNowLabel();
+
+        const { data: claimedRows } = await this.sb
+          .from('nextearn_active_plans')
+          .update({
+            days_completed: elapsedCycles,
+            total_earned: nextTotalEarned,
+            last_claimed_at: nowLabel,
+          })
+          .eq('id', ap.id)
+          .eq('days_completed', ap.daysCompleted)
+          .select('id');
+
+        if (claimedRows && claimedRows.length > 0) {
+          totalAutoCredit = Number((totalAutoCredit + creditAmount).toFixed(2));
+          const txRec: TransactionRecord = {
+            id: `TXN-${Math.floor(10000 + Math.random() * 89999)}`,
+            userUid: stored.id,
+            userPhone: stored.maskedPhone,
+            type: 'earning',
+            title:
+              dueDays > 1
+                ? `Daily Profit (${dueDays}d) · ${ap.title}`
+                : `Daily Profit · ${ap.title}`,
+            method: '24h Auto Settlement',
+            amount: creditAmount,
+            status: 'Completed',
+            timestamp: nowLabel,
+            isCredit: true,
+          };
+          newRecords.push(txRec);
+          await this.sb.from('nextearn_transactions').insert({
+            id: txRec.id,
+            user_uid: stored.id,
+            user_phone: stored.maskedPhone,
+            type: 'earning',
+            title: txRec.title,
+            method: txRec.method,
+            amount: txRec.amount,
+            status: 'Completed',
+            timestamp_label: txRec.timestamp,
+            is_credit: true,
+          });
+          const nextCycle = Math.min(ap.cycleDays, elapsedCycles + 1);
+          settledPlans.push({
+            ...ap,
+            daysCompleted: elapsedCycles,
+            totalEarned: nextTotalEarned,
+            lastClaimedAt: nowLabel,
+            nextClaimAt: new Date(purchaseMs + nextCycle * DAY_MS).toISOString(),
+          });
+        } else {
+          settledPlans.push(ap);
+        }
+      }
+
+      if (totalAutoCredit > 0) {
+        stored.profitBalance = Number((stored.profitBalance + totalAutoCredit).toFixed(2));
+        await this.sb
+          .from('nextearn_users')
+          .update({
+            profit_balance: stored.profitBalance,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('uid', stored.id);
+        activePlans = settledPlans;
+        records = [...newRecords, ...records];
+      }
+    }
+
     const wallets: BankWallet[] = (walRes.data ?? []).map((r) => ({
       id: String(r.id),
       provider: r.provider as BankWallet['provider'],
@@ -1156,8 +1279,10 @@ class WorkerSupabaseStore {
     const nextMain = Number((user.mainBalance - plan.price).toFixed(2));
     const nextInvested = Number((user.investedBalance + plan.price).toFixed(2));
 
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
     const activePlan: ActivePlan = {
-      id: `AP-${Date.now()}`,
+      id: `AP-${nowMs}`,
       userUid: user.id,
       planId: plan.id,
       title: plan.title,
@@ -1167,8 +1292,10 @@ class WorkerSupabaseStore {
       cycleDays: plan.cycleDays,
       daysCompleted: 0,
       totalEarned: 0,
-      purchasedAt: new Date().toLocaleDateString('en-US'),
+      purchasedAt: new Date(nowMs).toLocaleDateString('en-US'),
       lastClaimedAt: null,
+      createdAt: nowIso,
+      nextClaimAt: new Date(nowMs + DAY_MS).toISOString(),
     };
 
     const planTxId = `TXN-${Math.floor(10000 + Math.random() * 89999)}`;
@@ -1178,7 +1305,7 @@ class WorkerSupabaseStore {
       .update({
         main_balance: nextMain,
         invested_balance: nextInvested,
-        updated_at: new Date().toISOString(),
+        updated_at: nowIso,
       })
       .eq('uid', user.id);
 
@@ -1200,6 +1327,7 @@ class WorkerSupabaseStore {
       total_earned: 0,
       purchased_at: activePlan.purchasedAt,
       last_claimed_at: null,
+      created_at: nowIso,
     });
 
     await this.sb.from('nextearn_transactions').insert({
@@ -1281,19 +1409,52 @@ class WorkerSupabaseStore {
       return { ok: false, error: 'Plan cycle is already complete.' };
     }
 
-    const nextProfit = Number((user.profitBalance + target.dailyIncome).toFixed(2));
-    const nextDays = target.daysCompleted + 1;
-    const nextEarned = Number((target.totalEarned + target.dailyIncome).toFixed(2));
+    const nowMs = Date.now();
+    const purchaseMs = Date.parse(target.createdAt || '') || nowMs;
+    const elapsedCycles = Math.min(
+      target.cycleDays,
+      Math.max(0, Math.floor((nowMs - purchaseMs) / DAY_MS))
+    );
+    if (elapsedCycles <= target.daysCompleted) {
+      return {
+        ok: false,
+        error: 'Daily income unlocks automatically every 24 hours after purchase.',
+      };
+    }
+
+    const dueDays = elapsedCycles - target.daysCompleted;
+    const creditAmount = Number((target.dailyIncome * dueDays).toFixed(2));
+    const nextProfit = Number((user.profitBalance + creditAmount).toFixed(2));
+    const nextDays = elapsedCycles;
+    const nextEarned = Number((target.totalEarned + creditAmount).toFixed(2));
     const nowLabel = formatNowLabel();
+
+    const { data: claimedRows } = await this.sb
+      .from('nextearn_active_plans')
+      .update({
+        days_completed: nextDays,
+        total_earned: nextEarned,
+        last_claimed_at: nowLabel,
+      })
+      .eq('id', target.id)
+      .eq('days_completed', target.daysCompleted)
+      .select('id');
+
+    if (!claimedRows || claimedRows.length === 0) {
+      return { ok: false, error: 'Daily income already settled for this 24h cycle.' };
+    }
 
     const record: TransactionRecord = {
       id: `TXN-${Math.floor(10000 + Math.random() * 89999)}`,
       userUid: user.id,
       userPhone: user.maskedPhone,
       type: 'earning',
-      title: `Daily Profit · ${target.title}`,
-      method: 'Auto Settlement',
-      amount: target.dailyIncome,
+      title:
+        dueDays > 1
+          ? `Daily Profit (${dueDays}d) · ${target.title}`
+          : `Daily Profit · ${target.title}`,
+      method: '24h Auto Settlement',
+      amount: creditAmount,
       status: 'Completed',
       timestamp: nowLabel,
       isCredit: true,
@@ -1301,17 +1462,8 @@ class WorkerSupabaseStore {
 
     await this.sb
       .from('nextearn_users')
-      .update({ profit_balance: nextProfit })
+      .update({ profit_balance: nextProfit, updated_at: new Date().toISOString() })
       .eq('uid', user.id);
-
-    await this.sb
-      .from('nextearn_active_plans')
-      .update({
-        days_completed: nextDays,
-        total_earned: nextEarned,
-        last_claimed_at: nowLabel,
-      })
-      .eq('id', target.id);
 
     await this.sb.from('nextearn_transactions').insert({
       id: record.id,

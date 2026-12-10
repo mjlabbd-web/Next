@@ -57,10 +57,14 @@ export function TeamPage({ user, lang, onNavigate, onShowToast }: TeamPageProps)
   };
 
   return (
-    <div className="min-h-screen bg-[#f4f6f9] pb-24 lg:pb-12">
-      {/* Dark Hero Section */}
-      <section className="bg-[#070a0d] text-white pt-5 pb-16 px-4 sm:px-6 relative">
-        <div className="max-w-4xl mx-auto">
+    <div className="min-h-screen bg-gradient-to-b from-[#f1f5f9] via-[#f1f5f9] to-[#e4f9f1] pb-24 lg:pb-12">
+      {/* Dark Emerald-Obsidian Hero Section */}
+      <section className="bg-gradient-to-br from-[#041013] via-[#051d17] to-[#063925] text-white pt-5 pb-16 px-4 sm:px-6 relative overflow-hidden">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-16 top-6 w-64 h-64 rounded-full bg-emerald-500/20 blur-3xl"
+        />
+        <div className="max-w-4xl mx-auto relative z-10">
           <div className="flex items-center justify-between mb-2">
             <button
               onClick={() => onNavigate('home')}
@@ -105,7 +109,7 @@ export function TeamPage({ user, lang, onNavigate, onShowToast }: TeamPageProps)
       {/* Main Content */}
       <div className="max-w-4xl mx-auto px-4 sm:px-6 -mt-8 relative z-10 space-y-4">
         {/* Invite Code Card */}
-        <div className="bg-white rounded-[24px] shadow-[0_10px_30px_rgba(15,23,42,0.08)] p-5 sm:p-6 border border-slate-100">
+        <div className="bg-white rounded-[24px] shadow-[0_10px_30px_rgba(6,123,72,0.08)] p-5 sm:p-6 border border-[#067b48]/20">
           <div className="flex items-center justify-between">
             <span className="text-[12.5px] font-medium text-slate-500">
               {t.yourInviteCode}
@@ -115,14 +119,14 @@ export function TeamPage({ user, lang, onNavigate, onShowToast }: TeamPageProps)
             </span>
           </div>
 
-          <div className="text-[28px] font-extrabold text-[#0f172a] tracking-[0.14em] font-mono-code mt-1.5 tabular-nums">
+          <div className="text-[28px] font-extrabold text-[#041013] tracking-[0.14em] font-mono-code mt-1.5 tabular-nums">
             {user.inviteCode}
           </div>
 
           {/* Invite Link Pill */}
-          <div className="mt-4 bg-[#f4f6f9] border border-slate-200/70 rounded-xl px-3.5 py-3 flex items-center gap-2.5">
-            <Link2 className="w-4 h-4 text-[#0088cc] shrink-0" />
-            <span className="text-[13px] text-slate-600 truncate">
+          <div className="mt-4 bg-[#f0fdf7] border border-emerald-200/80 rounded-xl px-3.5 py-3 flex items-center gap-2.5">
+            <Link2 className="w-4 h-4 text-[#067b48] shrink-0" />
+            <span className="text-[13px] text-slate-700 truncate">
               {inviteUrl}
             </span>
           </div>
@@ -131,16 +135,16 @@ export function TeamPage({ user, lang, onNavigate, onShowToast }: TeamPageProps)
           <div className="grid grid-cols-2 gap-3 mt-4">
             <button
               onClick={handleCopy}
-              className="h-[46px] rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:scale-[0.98] text-slate-800 font-semibold text-[14px] flex items-center justify-center gap-2 transition-all cursor-pointer"
+              className="h-[46px] rounded-xl border border-emerald-200 bg-white hover:bg-emerald-50/60 active:scale-[0.98] text-[#041013] font-semibold text-[14px] flex items-center justify-center gap-2 transition-all cursor-pointer"
             >
               {copied ? (
                 <>
-                  <Check className="w-4 h-4 text-emerald-600" />
-                  <span className="text-emerald-600">{t.copied}</span>
+                  <Check className="w-4 h-4 text-[#067b48]" />
+                  <span className="text-[#067b48]">{t.copied}</span>
                 </>
               ) : (
                 <>
-                  <Copy className="w-4 h-4 text-slate-600" />
+                  <Copy className="w-4 h-4 text-[#067b48]" />
                   <span>{t.copy}</span>
                 </>
               )}
@@ -148,7 +152,7 @@ export function TeamPage({ user, lang, onNavigate, onShowToast }: TeamPageProps)
 
             <button
               onClick={handleShare}
-              className="h-[46px] rounded-xl bg-[#070a0d] hover:bg-slate-900 active:scale-[0.98] text-white font-semibold text-[14px] flex items-center justify-center gap-2 transition-all shadow-sm cursor-pointer"
+              className="h-[46px] rounded-xl bg-gradient-to-r from-[#041013] via-[#067b48] to-[#16c465] hover:brightness-110 active:scale-[0.98] text-white font-semibold text-[14px] flex items-center justify-center gap-2 transition-all shadow-[0_4px_14px_rgba(6,123,72,0.28)] cursor-pointer"
             >
               <Share2 className="w-4 h-4" />
               <span>{t.shareInvite}</span>
@@ -158,8 +162,8 @@ export function TeamPage({ user, lang, onNavigate, onShowToast }: TeamPageProps)
 
         {/* 3 Stat Cards */}
         <div className="grid grid-cols-3 gap-3">
-          <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-100">
-            <div className="w-9 h-9 rounded-xl bg-[#f3e8ff] text-[#9333ea] flex items-center justify-center mb-3">
+          <div className="bg-white rounded-2xl p-4 shadow-sm border border-[#067b48]/15">
+            <div className="w-9 h-9 rounded-xl bg-emerald-50 text-[#067b48] flex items-center justify-center mb-3">
               <Users className="w-4 h-4" />
             </div>
             <div className="text-[20px] font-extrabold text-[#0f172a] tabular-nums">
@@ -168,8 +172,8 @@ export function TeamPage({ user, lang, onNavigate, onShowToast }: TeamPageProps)
             <div className="text-[12px] text-slate-500 mt-0.5">{t.invites}</div>
           </div>
 
-          <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-100">
-            <div className="w-9 h-9 rounded-xl bg-[#f3e8ff] text-[#9333ea] flex items-center justify-center mb-3">
+          <div className="bg-white rounded-2xl p-4 shadow-sm border border-[#067b48]/15">
+            <div className="w-9 h-9 rounded-xl bg-emerald-50 text-[#067b48] flex items-center justify-center mb-3">
               <Wallet className="w-4 h-4" />
             </div>
             <div className="text-[20px] font-extrabold text-[#0f172a] tabular-nums truncate">
@@ -178,8 +182,8 @@ export function TeamPage({ user, lang, onNavigate, onShowToast }: TeamPageProps)
             <div className="text-[12px] text-slate-500 mt-0.5">{t.earned}</div>
           </div>
 
-          <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-100">
-            <div className="w-9 h-9 rounded-xl bg-[#f3e8ff] text-[#9333ea] flex items-center justify-center mb-3">
+          <div className="bg-white rounded-2xl p-4 shadow-sm border border-[#067b48]/15">
+            <div className="w-9 h-9 rounded-xl bg-emerald-50 text-[#067b48] flex items-center justify-center mb-3">
               <TrendingUp className="w-4 h-4" />
             </div>
             <div className="text-[20px] font-extrabold text-[#0f172a] tabular-nums truncate">
@@ -190,7 +194,7 @@ export function TeamPage({ user, lang, onNavigate, onShowToast }: TeamPageProps)
         </div>
 
         {/* 3-Level Commission Structure: 21% / 3% / 1% */}
-        <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-100">
+        <div className="bg-white rounded-2xl p-5 shadow-sm border border-[#067b48]/15">
           <h2 className="text-[15px] font-bold text-[#0f172a] mb-3">
             {t.commissionTiers}
           </h2>

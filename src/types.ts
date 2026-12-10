@@ -8,6 +8,7 @@ export type AppPage =
   | 'my-plan'
   | 'profile'
   | 'deposit'
+  | 'deposit-gateway'
   | 'withdraw'
   | 'records'
   | 'earnings'
@@ -64,6 +65,8 @@ export interface ActivePlan {
   totalEarned: number;
   purchasedAt: string;
   lastClaimedAt: string | null;
+  createdAt?: string;
+  nextClaimAt?: string;
 }
 
 export interface TransactionRecord {

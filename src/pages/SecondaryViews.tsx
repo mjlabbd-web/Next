@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
   CalendarCheck2,
   CheckCircle2,
   ChevronLeft,
+  Clock,
   CreditCard,
   Database,
   ExternalLink,
@@ -34,6 +35,27 @@ const BKASH_LOGO = '/assets/aistudio/images__1___3__e2d7830b.jpeg';
 const NAGAD_LOGO =
   '/assets/aistudio/nagan-logo-mobile-banking-app-icon-transparent-background-free-png_b09158e0.png';
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function formatWatchCountdown(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function getActivePlanStartMs(item: ActivePlan): number {
+  const parsedCreated = item.createdAt ? Date.parse(item.createdAt) : NaN;
+  if (Number.isFinite(parsedCreated)) return parsedCreated;
+  const match = /^AP-(\d{10,})$/.exec(item.id);
+  if (match) {
+    const idMs = Number(match[1]);
+    if (Number.isFinite(idMs)) return idMs;
+  }
+  return Date.now();
+}
+
 /* ─── My Plan View ────────────────────────────────────────── */
 export function MyPlanView({
   activePlans,
@@ -43,10 +65,38 @@ export function MyPlanView({
 }: {
   activePlans: ActivePlan[];
   lang: Language;
-  onClaimDaily: (planInstanceId: string) => void;
+  onClaimDaily: (planInstanceId: string, silent?: boolean) => void;
   onNavigate: (page: AppPage) => void;
 }) {
   const t = getCopy(lang);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const autoClaimedKeysRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    for (const item of activePlans) {
+      if (item.daysCompleted >= item.cycleDays) continue;
+      const startMs = getActivePlanStartMs(item);
+      const parsedNext = item.nextClaimAt ? Date.parse(item.nextClaimAt) : NaN;
+      const nextClaimMs = Number.isFinite(parsedNext)
+        ? parsedNext
+        : startMs + (item.daysCompleted + 1) * DAY_MS;
+
+      if (nowMs >= nextClaimMs + 1500) {
+        const key = `${item.id}:${item.daysCompleted}`;
+        if (!autoClaimedKeysRef.current.has(key)) {
+          autoClaimedKeysRef.current.add(key);
+          onClaimDaily(item.id, true);
+        }
+      }
+    }
+  }, [activePlans, nowMs, onClaimDaily]);
 
   return (
     <div className="min-h-screen bg-[#f2f6fb] pb-24 lg:pb-12">
@@ -86,6 +136,27 @@ export function MyPlanView({
                 100,
                 Math.round((item.daysCompleted / item.cycleDays) * 100)
               );
+              const isCompleted = item.daysCompleted >= item.cycleDays;
+              const startMs = getActivePlanStartMs(item);
+              const parsedNext = item.nextClaimAt ? Date.parse(item.nextClaimAt) : NaN;
+              const nextClaimMs = Number.isFinite(parsedNext)
+                ? parsedNext
+                : startMs + (item.daysCompleted + 1) * DAY_MS;
+              const remainingMs = isCompleted ? 0 : Math.max(0, nextClaimMs - nowMs);
+              const cycleElapsedMs = isCompleted
+                ? DAY_MS
+                : Math.min(DAY_MS, Math.max(0, DAY_MS - remainingMs));
+              const watchPct = isCompleted
+                ? 100
+                : Math.min(100, Math.max(2, Math.round((cycleElapsedMs / DAY_MS) * 100)));
+              const ringRadius = 24;
+              const ringCircumference = Number((2 * Math.PI * ringRadius).toFixed(2));
+              const ringOffset = Number(
+                (ringCircumference * (1 - watchPct / 100)).toFixed(2)
+              );
+              const countdownText = formatWatchCountdown(remainingMs);
+              const isReadyToSettle = !isCompleted && remainingMs === 0;
+
               return (
                 <div
                   key={item.id}
@@ -106,8 +177,18 @@ export function MyPlanView({
                         {item.purchasedAt}
                       </p>
                     </div>
-                    <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-bold">
-                      {t.running}
+                    <span
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                        isCompleted
+                          ? 'bg-slate-100 text-slate-700'
+                          : 'bg-emerald-50 text-emerald-700'
+                      }`}
+                    >
+                      {isCompleted
+                        ? lang === 'bn'
+                          ? 'সম্পন্ন'
+                          : 'Completed'
+                        : t.running}
                     </span>
                   </div>
 
@@ -119,7 +200,9 @@ export function MyPlanView({
                       </div>
                     </div>
                     <div>
-                      <div className="text-slate-500">Daily</div>
+                      <div className="text-slate-500">
+                        {lang === 'bn' ? 'দৈনিক' : 'Daily'}
+                      </div>
                       <div className="font-bold text-emerald-600 tabular-nums">
                         +৳{item.dailyIncome}
                       </div>
@@ -132,6 +215,98 @@ export function MyPlanView({
                     </div>
                   </div>
 
+                  {/* Watch-style 24h Remind Timer & Watch Progress Bar */}
+                  <div className="rounded-2xl bg-gradient-to-br from-[#041013] via-[#06221c] to-[#063827] text-white p-3.5 border border-[#067b48]/50 shadow-inner">
+                    <div className="flex items-center gap-3.5">
+                      <div className="relative w-16 h-16 shrink-0 flex items-center justify-center">
+                        <svg viewBox="0 0 64 64" className="w-16 h-16 -rotate-90">
+                          <circle
+                            cx="32"
+                            cy="32"
+                            r={ringRadius}
+                            fill="rgba(4, 16, 19, 0.75)"
+                            stroke="rgba(255, 255, 255, 0.12)"
+                            strokeWidth="5"
+                          />
+                          <circle
+                            cx="32"
+                            cy="32"
+                            r={ringRadius}
+                            fill="none"
+                            stroke="#15df82"
+                            strokeWidth="5"
+                            strokeLinecap="round"
+                            strokeDasharray={ringCircumference}
+                            strokeDashoffset={ringOffset}
+                          />
+                        </svg>
+                        <div className="absolute inset-0 flex flex-col items-center justify-center">
+                          <Clock className="w-4 h-4 text-[#15df82]" />
+                          <span className="text-[9px] font-bold text-emerald-200 tabular-nums mt-0.5">
+                            {watchPct}%
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+                            {lang === 'bn'
+                              ? '২৪ ঘণ্টা ওয়াচ রিমাইন্ডার'
+                              : '24H Watch Reminder'}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-[#15df82]/15 text-[#15df82] border border-[#15df82]/30 text-[10px] font-bold">
+                            +৳{item.dailyIncome}
+                          </span>
+                        </div>
+
+                        <div className="text-[20px] font-extrabold tracking-widest text-white tabular-nums leading-none">
+                          {isCompleted
+                            ? '00:00:00'
+                            : isReadyToSettle
+                              ? lang === 'bn'
+                                ? 'যুক্ত হচ্ছে...'
+                                : 'Crediting...'
+                              : countdownText}
+                        </div>
+
+                        <div className="space-y-1">
+                          <svg
+                            viewBox="0 0 100 6"
+                            preserveAspectRatio="none"
+                            className="w-full h-2 rounded-full overflow-hidden block bg-white/10"
+                          >
+                            <defs>
+                              <linearGradient
+                                id={`watch-bar-${item.id}`}
+                                x1="0%"
+                                y1="0%"
+                                x2="100%"
+                                y2="0%"
+                              >
+                                <stop offset="0%" stopColor="#067b48" />
+                                <stop offset="100%" stopColor="#15df82" />
+                              </linearGradient>
+                            </defs>
+                            <rect
+                              x="0"
+                              y="0"
+                              width={watchPct}
+                              height="6"
+                              rx="3"
+                              fill={`url(#watch-bar-${item.id})`}
+                            />
+                          </svg>
+                          <div className="flex justify-between text-[9.5px] text-emerald-200/70 tabular-nums">
+                            <span>0h</span>
+                            <span>12h</span>
+                            <span>24h</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
                   <div>
                     <div className="flex justify-between text-[11.5px] text-slate-500 mb-1 tabular-nums">
                       <span>{t.cycleProgress}</span>
@@ -139,23 +314,51 @@ export function MyPlanView({
                         {item.daysCompleted} / {item.cycleDays} {t.daysUnit}
                       </span>
                     </div>
-                    <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-[#15df82] transition-all"
-                        style={{ width: `${Math.max(4, progress)}%` }}
+                    <svg
+                      viewBox="0 0 100 6"
+                      preserveAspectRatio="none"
+                      className="w-full h-2 rounded-full bg-slate-100 overflow-hidden block"
+                    >
+                      <rect
+                        x="0"
+                        y="0"
+                        width={Math.max(4, progress)}
+                        height="6"
+                        rx="3"
+                        fill="#15df82"
                       />
-                    </div>
+                    </svg>
                   </div>
 
-                  <button
-                    onClick={() => onClaimDaily(item.id)}
-                    className="w-full h-[42px] rounded-full bg-[#041013] hover:bg-slate-900 text-white font-bold text-[13.5px] flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <CheckCircle2 className="w-4 h-4 text-[#15df82]" />
-                    <span>
-                      {t.claimDaily} (+৳{item.dailyIncome})
-                    </span>
-                  </button>
+                  {isCompleted ? (
+                    <div className="w-full h-[42px] rounded-full bg-slate-100 text-slate-700 font-bold text-[13px] flex items-center justify-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-[#067b48]" />
+                      <span>
+                        {lang === 'bn'
+                          ? 'প্যাকেজ মেয়াদ সম্পন্ন হয়েছে'
+                          : 'Plan Cycle Completed'}
+                      </span>
+                    </div>
+                  ) : isReadyToSettle ? (
+                    <button
+                      onClick={() => onClaimDaily(item.id)}
+                      className="w-full h-[42px] rounded-full bg-gradient-to-r from-[#041013] via-[#067b48] to-[#16c465] text-white font-bold text-[13.5px] flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-4 h-4 text-[#15df82]" />
+                      <span>
+                        {t.claimDaily} (+৳{item.dailyIncome})
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="w-full h-[42px] rounded-full bg-[#041013] text-emerald-100 font-semibold text-[12.5px] flex items-center justify-center gap-2 border border-[#067b48]/40 tabular-nums">
+                      <Clock className="w-4 h-4 text-[#15df82]" />
+                      <span>
+                        {lang === 'bn'
+                          ? `২৪ ঘণ্টা পর অটো আয় যোগ হবে (${countdownText})`
+                          : `Auto income unlocks in ${countdownText}`}
+                      </span>
+                    </div>
+                  )}
                 </div>
               );
             })}

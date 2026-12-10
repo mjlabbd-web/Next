@@ -40,7 +40,7 @@ import { LoginPage } from './pages/LoginPage';
 import { HomePage } from './pages/HomePage';
 import { PlanPage } from './pages/PlanPage';
 import { TeamPage } from './pages/TeamPage';
-import { DepositPage } from './pages/DepositPage';
+import { DepositGatewayPage, DepositPage } from './pages/DepositPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { AdminPage } from './pages/AdminPage';
 import { fetchRealtimeConfig, subscribeSupabaseRealtime } from './lib/realtime';
@@ -141,6 +141,10 @@ function UserApp() {
   const [noticesModalOpen, setNoticesModalOpen] = useState(false);
   const [companyModalOpen, setCompanyModalOpen] = useState(false);
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
+  const [depositDraft, setDepositDraft] = useState<{
+    amount: number;
+    method: 'BKASH' | 'NAGAD';
+  } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
@@ -334,17 +338,23 @@ function UserApp() {
       });
     });
 
-    const syncInterval = window.setInterval(() => {
+    const triggerVisibleRefresh = () => {
       if (document.visibilityState !== 'visible') return;
       const wsOpen = wsRef.current?.readyState === WebSocket.OPEN;
       if (!wsOpen) {
         void refreshUserState();
       }
-    }, 6000);
+    };
+
+    const syncInterval = window.setInterval(triggerVisibleRefresh, 4000);
+    window.addEventListener('focus', triggerVisibleRefresh);
+    document.addEventListener('visibilitychange', triggerVisibleRefresh);
 
     return () => {
       cancelled = true;
       window.clearInterval(syncInterval);
+      window.removeEventListener('focus', triggerVisibleRefresh);
+      document.removeEventListener('visibilitychange', triggerVisibleRefresh);
       if (debounceTimer) window.clearTimeout(debounceTimer);
       cleanupSupabase?.();
       if (ws) {
@@ -353,6 +363,33 @@ function UserApp() {
       wsRef.current = null;
     };
   }, [state.isAuthenticated, state.user.id, token, applyServerState, refreshUserState]);
+
+  // Prevent manual text/number selection and copying across user site pages
+  useEffect(() => {
+    const isEditable = (target: EventTarget | null): boolean => {
+      const el = target as HTMLElement | null;
+      if (!el) return false;
+      const tag = el.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable;
+    };
+
+    const preventCopyAction = (e: Event) => {
+      if (isEditable(e.target)) return;
+      e.preventDefault();
+    };
+
+    document.addEventListener('copy', preventCopyAction);
+    document.addEventListener('cut', preventCopyAction);
+    document.addEventListener('contextmenu', preventCopyAction);
+    document.addEventListener('selectstart', preventCopyAction);
+
+    return () => {
+      document.removeEventListener('copy', preventCopyAction);
+      document.removeEventListener('cut', preventCopyAction);
+      document.removeEventListener('contextmenu', preventCopyAction);
+      document.removeEventListener('selectstart', preventCopyAction);
+    };
+  }, []);
 
   const handleNavigate = (page: AppPage) => {
     setActivePage(page);
@@ -494,7 +531,7 @@ function UserApp() {
     }
   };
 
-  const handleClaimDaily = async (planInstanceId: string) => {
+  const handleClaimDaily = async (planInstanceId: string, silent = false) => {
     try {
       const res = await fetch('/api/user/plans/claim', {
         method: 'POST',
@@ -507,7 +544,11 @@ function UserApp() {
       });
       const data = await parseJsonSafe(res);
       if (!res.ok) {
-        showToast(String(data.error || 'Claim failed.'));
+        if (silent) {
+          void refreshUserState();
+        } else {
+          showToast(String(data.error || 'Claim failed.'));
+        }
         return;
       }
       if (data.state) {
@@ -520,7 +561,9 @@ function UserApp() {
           : `+৳${amt} daily profit credited!`
       );
     } catch {
-      showToast('Network error.');
+      if (!silent) {
+        showToast('Network error.');
+      }
     }
   };
 
@@ -648,19 +691,21 @@ function UserApp() {
 
   if (!state.isAuthenticated || activePage === 'login') {
     return (
-      <LoginPage
-        lang={lang}
-        externalError={authError}
-        loading={authLoading}
-        onClearError={() => setAuthError('')}
-        onLogin={handleLogin}
-      />
+      <div className="user-no-copy">
+        <LoginPage
+          lang={lang}
+          externalError={authError}
+          loading={authLoading}
+          onClearError={() => setAuthError('')}
+          onLogin={handleLogin}
+        />
+      </div>
     );
   }
 
   if (state.user.isBanned || state.user.status === 'Banned') {
     return (
-      <div className="min-h-screen bg-[#041013] flex items-center justify-center p-5">
+      <div className="user-no-copy min-h-screen bg-[#041013] flex items-center justify-center p-5">
         <div className="w-full max-w-md bg-white rounded-3xl p-7 text-center shadow-2xl space-y-4">
           <div className="w-16 h-16 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center mx-auto">
             <Ban className="w-8 h-8" />
@@ -687,8 +732,10 @@ function UserApp() {
     );
   }
 
+  const isStandaloneGateway = activePage === 'deposit-gateway';
+
   return (
-    <div className="min-h-screen bg-[#f1f5f9] lg:pl-64">
+    <div className={`user-no-copy min-h-screen bg-[#f1f5f9] ${isStandaloneGateway ? '' : 'lg:pl-64'}`}>
       <main className="min-h-screen">
         {activePage === 'home' && (
           <HomePage
@@ -745,6 +792,22 @@ function UserApp() {
             user={state.user}
             settings={state.settings}
             lang={lang}
+            initialAmount={depositDraft?.amount}
+            initialMethod={depositDraft?.method}
+            onNavigate={handleNavigate}
+            onOpenGateway={(amt, m) => {
+              setDepositDraft({ amount: amt, method: m });
+              setActivePage('deposit-gateway');
+            }}
+          />
+        )}
+        {activePage === 'deposit-gateway' && (
+          <DepositGatewayPage
+            amount={depositDraft?.amount || state.settings.minDeposit || MIN_DEPOSIT}
+            method={depositDraft?.method || 'BKASH'}
+            settings={state.settings}
+            lang={lang}
+            onBack={() => setActivePage('deposit')}
             onNavigate={handleNavigate}
             onDeposit={handleDeposit}
             onShowToast={showToast}
@@ -804,12 +867,14 @@ function UserApp() {
         )}
       </main>
 
-      <BottomNav
-        activePage={activePage}
-        lang={lang}
-        onNavigate={handleNavigate}
-        onLogout={handleLogout}
-      />
+      {!isStandaloneGateway && (
+        <BottomNav
+          activePage={activePage}
+          lang={lang}
+          onNavigate={handleNavigate}
+          onLogout={handleLogout}
+        />
+      )}
 
       {/* Notices Modal */}
       {noticesModalOpen && (

@@ -83,6 +83,7 @@ const LIVE_FEED_POOL: Omit<LiveActivityEntry, 'id'>[] = [
 ];
 
 const CARTOON_AVATAR = '/src/assets/images/cartoon_member_avatar_1796918562954.jpg';
+const HERO_BANNER = '/src/assets/images/nextearn_hero_banner_1796930979656.jpg';
 
 function toSafeExternalUrl(rawValue: string | undefined, fallback: string): string {
   const trimmed = (rawValue || '').trim();
@@ -223,8 +224,19 @@ export function HomePage({
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-[#f1f5f9] via-[#f1f5f9] to-[#e4f9f1] pb-24 lg:pb-10">
-      {/* Dark Emerald-Obsidian Hero Section */}
+      {/* Dark Emerald-Obsidian Hero Section with Nextearn Branding Banner */}
       <section className="relative bg-[#041013] text-white px-4 sm:px-6 pt-5 pb-14 lg:rounded-b-3xl overflow-hidden">
+        <img
+          src={HERO_BANNER}
+          alt=""
+          aria-hidden="true"
+          referrerPolicy="no-referrer"
+          className="pointer-events-none absolute inset-0 w-full h-full object-cover object-right opacity-85"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#041013]/85 via-[#041013]/55 to-[#041013]/30"
+        />
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -right-16 top-10 w-72 h-72 rounded-full bg-emerald-500/20 blur-3xl"
