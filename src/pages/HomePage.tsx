@@ -1,0 +1,575 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Activity,
+  ArrowDownLeft,
+  ArrowRight,
+  ArrowUpRight,
+  BadgeCheck,
+  Bell,
+  CreditCard,
+  Eye,
+  EyeOff,
+  Globe,
+  Headset,
+  Megaphone,
+  PackageCheck,
+  Users,
+  Wallet,
+} from 'lucide-react';
+import {
+  AppPage,
+  AppSettings,
+  Language,
+  LiveActivityEntry,
+  NoticeItem,
+  TransactionRecord,
+  UserAccount,
+} from '../types';
+import { getCopy } from '../i18n';
+import { NexasLogo } from '../components/BrandLogo';
+
+const LIVE_FEED_POOL: Omit<LiveActivityEntry, 'id'>[] = [
+  {
+    userLabel: '017****842',
+    category: 'Deposit',
+    detail: 'bKash Recharge',
+    amount: 1950,
+    timeAgo: 'Just now',
+  },
+  {
+    userLabel: '018****319',
+    category: 'Withdraw',
+    detail: 'Nagad Payout',
+    amount: 1200,
+    timeAgo: '14s ago',
+  },
+  {
+    userLabel: '019****504',
+    category: 'Team Commission',
+    detail: 'Level 1 (21%)',
+    amount: 409.5,
+    timeAgo: '32s ago',
+  },
+  {
+    userLabel: '016****771',
+    category: 'Deposit',
+    detail: 'Nagad Recharge',
+    amount: 5000,
+    timeAgo: '1m ago',
+  },
+  {
+    userLabel: '017****109',
+    category: 'Withdraw',
+    detail: 'bKash Payout',
+    amount: 850,
+    timeAgo: '2m ago',
+  },
+  {
+    userLabel: '013****628',
+    category: 'Team Commission',
+    detail: 'Level 2 (3%)',
+    amount: 156,
+    timeAgo: '3m ago',
+  },
+  {
+    userLabel: '015****934',
+    category: 'Deposit',
+    detail: 'bKash Recharge',
+    amount: 600,
+    timeAgo: '4m ago',
+  },
+];
+
+interface HomePageProps {
+  user: UserAccount;
+  notices: NoticeItem[];
+  records?: TransactionRecord[];
+  liveActivity?: LiveActivityEntry[];
+  settings?: AppSettings;
+  lang: Language;
+  onChangeLanguage: (lang: Language) => void;
+  onNavigate: (page: AppPage) => void;
+  onOpenNotices: () => void;
+}
+
+export function HomePage({
+  user,
+  notices,
+  records = [],
+  liveActivity = [],
+  settings,
+  lang,
+  onChangeLanguage,
+  onNavigate,
+  onOpenNotices,
+}: HomePageProps) {
+  const t = getCopy(lang);
+  const [hideBalance, setHideBalance] = useState(false);
+  const [feedItems, setFeedItems] = useState<LiveActivityEntry[]>(() =>
+    LIVE_FEED_POOL.slice(0, 4).map((item, idx) => ({
+      ...item,
+      id: `live-init-${idx}`,
+    }))
+  );
+  const [liveFilter, setLiveFilter] = useState<
+    'All' | 'Deposit' | 'Withdraw' | 'Team Commission'
+  >('All');
+
+  useEffect(() => {
+    let cursor = 4;
+    const interval = setInterval(() => {
+      const nextTemplate = LIVE_FEED_POOL[cursor % LIVE_FEED_POOL.length];
+      cursor += 1;
+      const newEntry: LiveActivityEntry = {
+        ...nextTemplate,
+        id: `live-${Date.now()}-${cursor}`,
+        timeAgo: 'Just now',
+      };
+      setFeedItems((prev) => [newEntry, ...prev].slice(0, 12));
+    }, 3500);
+    return () => clearInterval(interval);
+  }, []);
+
+  const userLiveRecords: LiveActivityEntry[] = records
+    .filter((r) => r.type === 'deposit' || r.type === 'withdraw' || r.type === 'bonus')
+    .slice(0, 3)
+    .map((r) => ({
+      id: `usr-${r.id}`,
+      userLabel: user.maskedPhone,
+      category:
+        r.type === 'deposit'
+          ? 'Deposit'
+          : r.type === 'withdraw'
+          ? 'Withdraw'
+          : 'Team Commission',
+      detail: r.method || r.title,
+      amount: r.amount,
+      timeAgo: r.timestamp,
+    }));
+
+  const combinedMap = new Map<string, LiveActivityEntry>();
+  for (const entry of [...liveActivity, ...userLiveRecords, ...feedItems]) {
+    if (!combinedMap.has(entry.id)) {
+      combinedMap.set(entry.id, entry);
+    }
+  }
+  const combinedFeed = Array.from(combinedMap.values()).filter((item) =>
+    liveFilter === 'All' ? true : item.category === liveFilter
+  );
+
+  const totalBalance =
+    user.mainBalance + user.profitBalance + user.bonusBalance;
+  const unreadCount = notices.filter((n) => n.unread).length;
+  const latestNoticeText =
+    settings?.latestNotice || notices[0]?.message || '';
+
+  const formatMoney = (val: number) =>
+    hideBalance ? '••••••' : val.toFixed(2);
+
+  const categoryLabel = (cat: LiveActivityEntry['category']) => {
+    if (lang === 'en') return cat;
+    if (cat === 'Deposit') return t.deposit;
+    if (cat === 'Withdraw') return t.withdraw;
+    return t.teamCommission;
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-b from-[#f1f5f9] via-[#f1f5f9] to-[#e4f9f1] pb-24 lg:pb-10">
+      {/* Dark Emerald-Obsidian Hero Section */}
+      <section className="relative bg-[#041013] text-white px-4 sm:px-6 pt-5 pb-14 lg:rounded-b-3xl overflow-hidden">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-16 top-10 w-72 h-72 rounded-full bg-emerald-500/20 blur-3xl"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute left-10 -bottom-16 w-64 h-64 rounded-full bg-cyan-500/10 blur-3xl"
+        />
+
+        <div className="max-w-5xl mx-auto relative z-10">
+          {/* Top Brand + Language Selector + Bell Header */}
+          <header className="flex items-center justify-between gap-2 mb-6">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <NexasLogo className="w-9 h-9 shrink-0" />
+              <div className="min-w-0">
+                <h1 className="text-[19px] font-bold tracking-tight text-white leading-none truncate">
+                  {t.brandName}
+                </h1>
+                <p className="text-[11px] text-slate-300/80 mt-0.5 leading-none truncate">
+                  {t.tagline}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <div
+                role="group"
+                aria-label="Select Language"
+                className="inline-flex items-center bg-white/10 border border-white/15 rounded-full p-0.5"
+              >
+                <Globe className="w-3.5 h-3.5 text-emerald-300 ml-1.5 mr-1 hidden sm:block" />
+                <button
+                  type="button"
+                  onClick={() => onChangeLanguage('en')}
+                  className={`px-2 py-1 rounded-full text-[11px] font-bold transition-colors cursor-pointer ${
+                    lang === 'en'
+                      ? 'bg-[#15df82] text-[#04140d]'
+                      : 'text-slate-200 hover:text-white'
+                  }`}
+                >
+                  EN
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeLanguage('bn')}
+                  className={`px-2 py-1 rounded-full text-[11px] font-bold transition-colors cursor-pointer ${
+                    lang === 'bn'
+                      ? 'bg-[#15df82] text-[#04140d]'
+                      : 'text-slate-200 hover:text-white'
+                  }`}
+                >
+                  বাংলা
+                </button>
+              </div>
+
+              <button
+                onClick={onOpenNotices}
+                aria-label="Notifications"
+                className="relative w-10 h-10 rounded-full flex items-center justify-center hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <Bell className="w-5 h-5 text-white" strokeWidth={2} />
+                {unreadCount > 0 && (
+                  <span className="absolute top-1 right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-[#ef4444] text-white text-[10px] font-bold flex items-center justify-center shadow">
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+            </div>
+          </header>
+
+          {/* User Avatar & Active Badge Row */}
+          <div className="flex items-center justify-between gap-3 mb-6">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <button
+                onClick={() => onNavigate('profile')}
+                className="w-[58px] h-[58px] rounded-full border-2 border-white/90 overflow-hidden shrink-0 shadow-md cursor-pointer bg-slate-800"
+              >
+                <img
+                  src={user.avatar}
+                  alt={user.name}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              </button>
+              <div className="min-w-0">
+                <p className="text-[12px] text-slate-400 leading-tight">
+                  {t.welcomeBack}
+                </p>
+                <div className="flex items-center gap-1.5 mt-0.5">
+                  <span className="text-[17px] font-bold text-white truncate">
+                    {user.name}
+                  </span>
+                  {user.verified && (
+                    <BadgeCheck className="w-[18px] h-[18px] text-[#38bdf8] fill-[#0284c7] shrink-0" />
+                  )}
+                </div>
+                <p className="text-[12px] text-slate-300 font-medium mt-0.5 tabular-nums">
+                  ID: {user.id}
+                </p>
+              </div>
+            </div>
+
+            <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#16c465] text-white text-[12px] font-semibold shadow-sm shrink-0">
+              <span className="w-2 h-2 rounded-full bg-[#a7f3d0]" />
+              {t.active}
+            </span>
+          </div>
+
+          {/* Total Balance */}
+          <div className="mb-5">
+            <div className="flex items-center gap-2 text-slate-300 text-[13px] font-medium">
+              <span>{t.totalBalance}</span>
+              <button
+                onClick={() => setHideBalance((prev) => !prev)}
+                aria-label={hideBalance ? 'Show balance' : 'Hide balance'}
+                className="p-1 rounded-full hover:bg-white/10 text-slate-300 transition-colors cursor-pointer"
+              >
+                {hideBalance ? (
+                  <EyeOff className="w-4 h-4" />
+                ) : (
+                  <Eye className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+            <div className="text-[32px] sm:text-[36px] font-extrabold text-white tracking-tight tabular-nums mt-0.5 leading-tight">
+              ৳ {formatMoney(totalBalance)}
+            </div>
+          </div>
+
+          {/* 4-Column Glass Stats Strip */}
+          <div className="bg-white/[0.06] backdrop-blur-md border border-white/10 rounded-2xl py-3 px-2 grid grid-cols-4 divide-x divide-white/10">
+            <div className="text-center px-1">
+              <div className="text-[11px] text-slate-400">{t.main}</div>
+              <div className="text-[13px] sm:text-[14px] font-bold text-white mt-0.5 tabular-nums truncate">
+                ৳{formatMoney(user.mainBalance)}
+              </div>
+            </div>
+            <div className="text-center px-1">
+              <div className="text-[11px] text-slate-400">{t.profit}</div>
+              <div className="text-[13px] sm:text-[14px] font-bold text-white mt-0.5 tabular-nums truncate">
+                ৳{formatMoney(user.profitBalance)}
+              </div>
+            </div>
+            <div className="text-center px-1">
+              <div className="text-[11px] text-slate-400">{t.bonus}</div>
+              <div className="text-[13px] sm:text-[14px] font-bold text-white mt-0.5 tabular-nums truncate">
+                ৳{formatMoney(user.bonusBalance)}
+              </div>
+            </div>
+            <div className="text-center px-1">
+              <div className="text-[11px] text-slate-400">{t.invested}</div>
+              <div className="text-[13px] sm:text-[14px] font-bold text-white mt-0.5 tabular-nums truncate">
+                ৳{formatMoney(user.investedBalance)}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Main Content Container */}
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 -mt-8 relative z-20 space-y-4">
+        {/* White Floating Quick Actions Card: ONLY Deposit, Withdraw, My Product */}
+        <div className="bg-white rounded-[20px] shadow-[0_8px_28px_rgba(15,23,42,0.08)] py-4 px-2 grid grid-cols-3 divide-x divide-slate-200/80 border border-slate-100">
+          <button
+            onClick={() => onNavigate('deposit')}
+            className="flex flex-col items-center justify-center gap-2 py-1 group cursor-pointer"
+          >
+            <div className="w-[46px] h-[46px] rounded-[14px] bg-[#1668ff] text-white flex items-center justify-center shadow-sm shadow-blue-500/25 group-active:scale-95 transition-transform">
+              <Wallet className="w-[22px] h-[22px]" strokeWidth={2} />
+            </div>
+            <span className="text-[12px] font-bold text-[#0f172a]">
+              {t.deposit}
+            </span>
+          </button>
+
+          <button
+            onClick={() => onNavigate('withdraw')}
+            className="flex flex-col items-center justify-center gap-2 py-1 group cursor-pointer"
+          >
+            <div className="w-[46px] h-[46px] rounded-[14px] bg-[#f42b4c] text-white flex items-center justify-center shadow-sm shadow-rose-500/25 group-active:scale-95 transition-transform">
+              <CreditCard className="w-[22px] h-[22px]" strokeWidth={2} />
+            </div>
+            <span className="text-[12px] font-bold text-[#0f172a]">
+              {t.withdraw}
+            </span>
+          </button>
+
+          <button
+            onClick={() => onNavigate('my-plan')}
+            className="flex flex-col items-center justify-center gap-2 py-1 group cursor-pointer"
+          >
+            <div className="w-[46px] h-[46px] rounded-[14px] bg-[#067b48] text-white flex items-center justify-center shadow-sm shadow-emerald-600/25 group-active:scale-95 transition-transform">
+              <PackageCheck className="w-[22px] h-[22px]" strokeWidth={2} />
+            </div>
+            <span className="text-[12px] font-bold text-[#0f172a]">
+              {t.myProduct}
+            </span>
+          </button>
+        </div>
+
+        {/* Two Large Gradient Feature Cards Side-by-Side: Telegram Official Group & Customer Service */}
+        <div className="grid grid-cols-2 gap-3.5">
+          {/* Join Official Group (Telegram) Card */}
+          <button
+            onClick={() => onNavigate('community')}
+            className="text-left rounded-[20px] p-4 sm:p-5 bg-gradient-to-br from-[#067b48] to-[#023820] text-white shadow-md relative overflow-hidden min-h-[154px] flex flex-col justify-between group cursor-pointer active:scale-[0.98] transition-transform"
+          >
+            <div
+              aria-hidden="true"
+              className="absolute -bottom-8 -right-8 w-28 h-28 rounded-full bg-white/5"
+            />
+            <div className="w-11 h-11 rounded-full bg-[#229ED9]/25 border border-[#38bdf8]/30 flex items-center justify-center">
+              <svg
+                viewBox="0 0 24 24"
+                className="w-5 h-5 text-[#6ee7b7] fill-current -ml-0.5"
+                aria-hidden="true"
+              >
+                <path d="M21.9 3.6a1.4 1.4 0 0 0-1.5-.2L2.8 10.6a1.3 1.3 0 0 0 .1 2.4l4.5 1.5 1.7 5.2a1 1 0 0 0 1.7.4l2.7-2.6 4.4 3.3a1.3 1.3 0 0 0 2-.8l2.5-15a1.4 1.4 0 0 0-.5-1.4ZM9.7 14.3l7.7-6.8-6.2 7.9-.4 2.7-1.1-3.8Z" />
+              </svg>
+            </div>
+
+            <div className="mt-3 pr-7">
+              <h2 className="text-[15.5px] sm:text-[17px] font-bold text-white leading-tight">
+                {t.joinOfficialGroup}
+              </h2>
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#16a34a]/40 border border-[#4ade80]/30 text-[10px] font-bold text-[#86efac] mt-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#4ade80]" />
+                {t.telegramBadge}
+              </div>
+              <p className="text-[12px] text-emerald-100/80 mt-1.5">
+                {t.officialChannel}
+              </p>
+            </div>
+
+            <span className="absolute bottom-3.5 right-3.5 w-9 h-9 rounded-full bg-white/15 group-hover:bg-white/25 flex items-center justify-center transition-colors">
+              <ArrowRight className="w-4 h-4 text-white/90" />
+            </span>
+          </button>
+
+          {/* Customer Service (Support) Card */}
+          <button
+            onClick={() => onNavigate('customer-service')}
+            className="text-left rounded-[20px] p-4 sm:p-5 bg-gradient-to-br from-[#4d1e9a] to-[#23094a] text-white shadow-md relative overflow-hidden min-h-[154px] flex flex-col justify-between group cursor-pointer active:scale-[0.98] transition-transform"
+          >
+            <div
+              aria-hidden="true"
+              className="absolute -bottom-8 -right-8 w-28 h-28 rounded-full bg-white/5"
+            />
+            <div className="w-11 h-11 rounded-full bg-white/10 border border-purple-300/20 flex items-center justify-center">
+              <Headset className="w-5 h-5 text-[#d8b4fe]" strokeWidth={2.1} />
+            </div>
+
+            <div className="mt-3 pr-7">
+              <h2 className="text-[15.5px] sm:text-[17px] font-bold text-white leading-tight">
+                {t.customerService}
+              </h2>
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-purple-400/20 border border-purple-300/30 text-[10px] font-bold text-purple-200 mt-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                {t.online247}
+              </div>
+              <p className="text-[12px] text-purple-200/80 mt-1.5">
+                {t.supportHelp}
+              </p>
+            </div>
+
+            <span className="absolute bottom-3.5 right-3.5 w-9 h-9 rounded-full bg-white/15 group-hover:bg-white/25 flex items-center justify-center transition-colors">
+              <ArrowRight className="w-4 h-4 text-white/90" />
+            </span>
+          </button>
+        </div>
+
+        {/* Latest Notice Card */}
+        <div className="bg-white rounded-[18px] p-4 shadow-sm border border-slate-100">
+          <div className="flex items-center justify-between mb-2">
+            <div className="flex items-center gap-2">
+              <Megaphone className="w-[18px] h-[18px] text-[#ef4444]" strokeWidth={2.3} />
+              <h3 className="text-[15px] font-bold text-[#0f172a]">
+                {t.latestNotice}
+              </h3>
+            </div>
+            <button
+              onClick={onOpenNotices}
+              className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#1668ff] hover:underline cursor-pointer"
+            >
+              <span>{t.more}</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="flex items-start gap-2 text-[13px] text-slate-600 leading-snug">
+            <span className="w-2 h-2 rounded-full bg-[#1668ff] mt-1.5 shrink-0" />
+            <p>{latestNoticeText}</p>
+          </div>
+        </div>
+
+        {/* Live Deposit, Withdraw & Team Commission Movement */}
+        <section className="bg-white rounded-[20px] p-4 shadow-sm border border-slate-100">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div className="flex items-center gap-2">
+              <span className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                <Activity className="w-4 h-4" />
+              </span>
+              <div>
+                <h3 className="text-[15px] font-bold text-[#0f172a] leading-tight">
+                  {t.liveActivity}
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  {t.liveSub}
+                </p>
+              </div>
+            </div>
+
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-bold">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              {t.live}
+            </span>
+          </div>
+
+          {/* Filter Tabs */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-2 mb-2">
+            {([
+              { id: 'All', label: t.all },
+              { id: 'Deposit', label: t.deposit },
+              { id: 'Withdraw', label: t.withdraw },
+              { id: 'Team Commission', label: t.teamCommission },
+            ] as const).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setLiveFilter(tab.id)}
+                className={`px-3 py-1.5 rounded-lg text-[11.5px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  liveFilter === tab.id
+                    ? 'bg-[#041013] text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Live Scrolling Movement List */}
+          <div className="divide-y divide-slate-100 max-h-[250px] overflow-y-auto pr-0.5">
+            {combinedFeed.slice(0, 6).map((entry) => {
+              const isDeposit = entry.category === 'Deposit';
+              const isWithdraw = entry.category === 'Withdraw';
+              return (
+                <div
+                  key={entry.id}
+                  className="py-2.5 flex items-center justify-between gap-3 transition-all"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                        isDeposit
+                          ? 'bg-emerald-50 text-emerald-600'
+                          : isWithdraw
+                          ? 'bg-rose-50 text-rose-600'
+                          : 'bg-purple-50 text-purple-600'
+                      }`}
+                    >
+                      {isDeposit ? (
+                        <ArrowDownLeft className="w-4 h-4" />
+                      ) : isWithdraw ? (
+                        <ArrowUpRight className="w-4 h-4" />
+                      ) : (
+                        <Users className="w-4 h-4" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-bold text-slate-900 truncate tabular-nums">
+                        {entry.userLabel} · {categoryLabel(entry.category)}
+                      </div>
+                      <div className="text-[11.5px] text-slate-500 truncate">
+                        {entry.detail} · {entry.timeAgo}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="text-right shrink-0">
+                    <div
+                      className={`text-[13.5px] font-extrabold tabular-nums ${
+                        isWithdraw ? 'text-rose-600' : 'text-emerald-600'
+                      }`}
+                    >
+                      {isWithdraw ? '-' : '+'}৳{entry.amount.toFixed(2)}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}

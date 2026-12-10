@@ -1,0 +1,1375 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  Ban,
+  CheckCircle2,
+  ClipboardCopy,
+  Database,
+  LayoutDashboard,
+  Link2,
+  Lock,
+  LogOut,
+  Minus,
+  PackageCheck,
+  PhoneCall,
+  Plus,
+  RefreshCw,
+  Save,
+  Search,
+  Settings,
+  ShieldAlert,
+  ShieldCheck,
+  Users,
+  Wallet,
+  XCircle,
+} from 'lucide-react';
+import type {
+  AdminStats,
+  AppSettings,
+  InvestmentPlan,
+  TransactionRecord,
+  UserAccount,
+} from '../types';
+import { NexasLogo } from '../components/BrandLogo';
+
+type AdminTab = 'overview' | 'users' | 'settings' | 'transactions' | 'plans' | 'sql';
+
+interface DashboardPayload {
+  stats: AdminStats;
+  users: UserAccount[];
+  transactions: TransactionRecord[];
+  plans: InvestmentPlan[];
+  settings: AppSettings;
+  activePlansByUser: Record<string, number>;
+}
+
+const SUPABASE_SQL_SNIPPET = `-- Run in Supabase SQL Editor (see /supabase/schema.sql for full script)
+CREATE TABLE IF NOT EXISTS public.nextearn_settings (
+  id INTEGER PRIMARY KEY DEFAULT 1,
+  bkash_number TEXT NOT NULL DEFAULT '01789-083100',
+  nagad_number TEXT NOT NULL DEFAULT '01852-994310',
+  telegram_url TEXT NOT NULL DEFAULT 'https://t.me/NextearnOfficial',
+  support_url TEXT NOT NULL DEFAULT 'https://t.me/NextearnSupport',
+  support_handle TEXT NOT NULL DEFAULT '@NextearnSupport',
+  min_deposit NUMERIC(12, 2) NOT NULL DEFAULT 600,
+  min_withdraw NUMERIC(12, 2) NOT NULL DEFAULT 160,
+  reg_bonus NUMERIC(12, 2) NOT NULL DEFAULT 60,
+  latest_notice TEXT NOT NULL DEFAULT 'Welcome to Nextearn! Invest smartly and get daily profit.',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.nextearn_users (
+  uid TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  phone TEXT NOT NULL UNIQUE,
+  masked_phone TEXT NOT NULL,
+  country_code TEXT NOT NULL DEFAULT '+880',
+  password_hash TEXT NOT NULL,
+  avatar TEXT NOT NULL DEFAULT '/src/assets/images/user_profile_avatar_1796905141539.jpg',
+  verified BOOLEAN NOT NULL DEFAULT TRUE,
+  is_banned BOOLEAN NOT NULL DEFAULT FALSE,
+  main_balance NUMERIC(12, 2) NOT NULL DEFAULT 60,
+  profit_balance NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  bonus_balance NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  invested_balance NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  recharge_balance NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  invite_code TEXT NOT NULL UNIQUE,
+  referred_by_uid TEXT,
+  invites_count INTEGER NOT NULL DEFAULT 0,
+  team_earned NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  team_earned_today NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);`;
+
+export function AdminPage() {
+  const [token, setToken] = useState<string>('');
+  const [authStatus, setAuthStatus] = useState<{
+    loading: boolean;
+    configured: boolean;
+    envConfigured: boolean;
+    authenticated: boolean;
+  }>({
+    loading: true,
+    configured: false,
+    envConfigured: false,
+    authenticated: false,
+  });
+
+  const [passcodeInput, setPasscodeInput] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+
+  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
+  const [dashboard, setDashboard] = useState<DashboardPayload | null>(null);
+  const [searchUid, setSearchUid] = useState('');
+  const [txFilter, setTxFilter] = useState<'all' | 'pending' | 'deposit' | 'withdraw'>('all');
+  const [wsConnected, setWsConnected] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Selected user balance modal state
+  const [adjustUser, setAdjustUser] = useState<UserAccount | null>(null);
+  const [adjustWallet, setAdjustWallet] = useState<'main' | 'profit' | 'bonus'>('main');
+  const [adjustAmount, setAdjustAmount] = useState('100');
+  const [adjustNote, setAdjustNote] = useState('');
+
+  // Editable settings form state
+  const [settingsForm, setSettingsForm] = useState<AppSettings | null>(null);
+
+  // Editable plan map
+  const [planDrafts, setPlanDrafts] = useState<Record<string, InvestmentPlan>>({});
+
+  const wsRef = useRef<WebSocket | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+    }, 2800);
+  }, []);
+
+  const checkAuthStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/admin/auth/status', {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      const data = await res.json();
+      setAuthStatus({
+        loading: false,
+        configured: Boolean(data.configured),
+        envConfigured: Boolean(data.envConfigured),
+        authenticated: Boolean(data.authenticated),
+      });
+    } catch {
+      setAuthStatus((prev) => ({ ...prev, loading: false }));
+    }
+  }, [token]);
+
+  useEffect(() => {
+    void checkAuthStatus();
+  }, [checkAuthStatus]);
+
+  const fetchDashboard = useCallback(
+    async (query = searchUid) => {
+      if (!token) return;
+      try {
+        const res = await fetch(
+          `/api/admin/dashboard?q=${encodeURIComponent(query)}`,
+          {
+            headers: { Authorization: `Bearer ${token}` },
+          }
+        );
+        if (res.status === 401) {
+          setToken('');
+          setAuthStatus((prev) => ({ ...prev, authenticated: false }));
+          return;
+        }
+        const data = (await res.json()) as DashboardPayload;
+        setDashboard(data);
+        setSettingsForm((prev) => prev ?? data.settings);
+        setPlanDrafts((prev) => {
+          if (Object.keys(prev).length > 0) return prev;
+          const map: Record<string, InvestmentPlan> = {};
+          for (const p of data.plans) map[p.id] = p;
+          return map;
+        });
+      } catch {
+        // ignore transient network errors
+      }
+    },
+    [token, searchUid]
+  );
+
+  useEffect(() => {
+    if (authStatus.authenticated && token) {
+      void fetchDashboard(searchUid);
+    }
+  }, [authStatus.authenticated, token, fetchDashboard, searchUid]);
+
+  // Real-time WebSocket connection for Admin Panel
+  useEffect(() => {
+    if (!authStatus.authenticated || !token) return;
+
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+    wsRef.current = ws;
+
+    ws.onopen = () => {
+      setWsConnected(true);
+      ws.send(JSON.stringify({ type: 'auth_admin', token }));
+    };
+
+    ws.onmessage = (evt) => {
+      try {
+        const msg = JSON.parse(evt.data) as { type?: string };
+        if (msg.type === 'admin:refresh' || msg.type === 'settings:updated' || msg.type === 'plans:updated') {
+          void fetchDashboard();
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    ws.onclose = () => {
+      setWsConnected(false);
+    };
+
+    return () => {
+      ws.close();
+      wsRef.current = null;
+    };
+  }, [authStatus.authenticated, token, fetchDashboard]);
+
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (authSubmitting) return;
+    setAuthError('');
+    setAuthSubmitting(true);
+
+    try {
+      const endpoint = authStatus.configured
+        ? '/api/admin/auth/login'
+        : '/api/admin/auth/setup';
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode: passcodeInput }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAuthError(data.error || 'Authentication failed.');
+        return;
+      }
+      setToken(data.token);
+      setPasscodeInput('');
+      setAuthStatus((prev) => ({
+        ...prev,
+        configured: true,
+        authenticated: true,
+      }));
+    } catch {
+      setAuthError('Unable to reach server.');
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    if (token) {
+      await fetch('/api/admin/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => {});
+    }
+    setToken('');
+    setDashboard(null);
+    setAuthStatus((prev) => ({ ...prev, authenticated: false }));
+  };
+
+  const handleBalanceAdjust = async (operation: 'add' | 'deduct') => {
+    if (!adjustUser || !token) return;
+    const amt = Number(adjustAmount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      showToast('Enter a valid positive amount.');
+      return;
+    }
+
+    const res = await fetch(`/api/admin/users/${adjustUser.id}/balance`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        wallet: adjustWallet,
+        operation,
+        amount: amt,
+        note: adjustNote.trim() || undefined,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || 'Failed to update balance.');
+      return;
+    }
+
+    setAdjustUser(data.user);
+    setAdjustNote('');
+    showToast(
+      `${operation === 'add' ? 'Added' : 'Deducted'} ৳${amt} ${
+        operation === 'add' ? 'to' : 'from'
+      } ${adjustUser.id} (Live synced!)`
+    );
+    void fetchDashboard();
+  };
+
+  const handleToggleBan = async (target: UserAccount) => {
+    if (!token) return;
+    const nextBan = !target.isBanned;
+    const res = await fetch(`/api/admin/users/${target.id}/ban`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ isBanned: nextBan }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || 'Action failed.');
+      return;
+    }
+    if (adjustUser && adjustUser.id === target.id) {
+      setAdjustUser(data.user);
+    }
+    showToast(
+      nextBan
+        ? `User ${target.id} has been BANNED.`
+        : `User ${target.id} has been UNBANNED.`
+    );
+    void fetchDashboard();
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settingsForm || !token) return;
+    const res = await fetch('/api/admin/settings', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(settingsForm),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || 'Failed to save settings.');
+      return;
+    }
+    setSettingsForm(data.settings);
+    showToast('Settings saved & pushed live to all users!');
+    void fetchDashboard();
+  };
+
+  const handleProcessTx = async (txId: string, action: 'approve' | 'reject') => {
+    if (!token) return;
+    const res = await fetch(`/api/admin/transactions/${txId}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ action }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || 'Failed to process transaction.');
+      return;
+    }
+    showToast(
+      action === 'approve'
+        ? `Transaction ${txId} approved & synced!`
+        : `Transaction ${txId} rejected.`
+    );
+    void fetchDashboard();
+  };
+
+  const handleSavePlan = async (planId: string) => {
+    const draft = planDrafts[planId];
+    if (!draft || !token) return;
+    const res = await fetch(`/api/admin/plans/${planId}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        title: draft.title,
+        price: Number(draft.price),
+        dailyIncome: Number(draft.dailyIncome),
+        cycleDays: Number(draft.cycleDays),
+        maxLimit: Number(draft.maxLimit),
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || 'Failed to update plan.');
+      return;
+    }
+    showToast(`${draft.title} updated & pushed live!`);
+    void fetchDashboard();
+  };
+
+  /* ── Admin Auth Gate ──────────────────────────────────────── */
+  if (authStatus.loading) {
+    return (
+      <div className="min-h-screen bg-[#041013] text-white flex items-center justify-center">
+        <div className="text-center space-y-3">
+          <NexasLogo className="w-12 h-12 mx-auto animate-pulse" />
+          <p className="text-[14px] text-emerald-300 font-semibold">
+            Loading Nextearn Admin Console...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!authStatus.authenticated) {
+    return (
+      <div className="min-h-screen bg-[#041013] flex items-center justify-center p-4">
+        <div className="w-full max-w-md bg-white rounded-3xl p-6 sm:p-8 shadow-2xl border border-slate-100">
+          <div className="flex items-center gap-3 mb-5">
+            <div className="w-12 h-12 rounded-2xl bg-[#041013] flex items-center justify-center">
+              <NexasLogo className="w-8 h-8" />
+            </div>
+            <div>
+              <h1 className="text-[20px] font-extrabold text-slate-900">
+                Nextearn Admin
+              </h1>
+              <p className="text-[12.5px] text-slate-500">
+                {authStatus.configured
+                  ? 'Enter admin passcode to unlock A-to-Z controls'
+                  : 'First-time setup: create your Admin Passcode'}
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleAuthSubmit} className="space-y-4">
+            <div className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 h-12 flex items-center gap-2.5 focus-within:border-[#067b48]">
+              <Lock className="w-4 h-4 text-[#067b48] shrink-0" />
+              <input
+                type="password"
+                value={passcodeInput}
+                onChange={(e) => setPasscodeInput(e.target.value)}
+                placeholder={
+                  authStatus.configured
+                    ? 'Enter Admin Passcode'
+                    : 'Set New Admin Passcode (min 4 chars)'
+                }
+                className="w-full bg-transparent text-[14px] text-slate-900 focus:outline-none"
+              />
+            </div>
+
+            {authError && (
+              <p className="text-[12.5px] font-medium text-rose-600">{authError}</p>
+            )}
+
+            <button
+              type="submit"
+              disabled={authSubmitting}
+              className="w-full h-12 rounded-xl bg-gradient-to-r from-[#041013] via-[#067b48] to-[#16c465] text-white font-bold text-[14.5px] shadow-md cursor-pointer disabled:opacity-60"
+            >
+              {authStatus.configured ? 'Unlock Admin Panel' : 'Save & Open Admin Panel'}
+            </button>
+          </form>
+
+          {!authStatus.configured && (
+            <p className="text-[11.5px] text-slate-500 mt-4 leading-relaxed">
+              Tip: You can also configure <code className="font-mono-code">ADMIN_PASSCODE</code> in environment secrets at any time.
+            </p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const stats = dashboard?.stats;
+  const users = dashboard?.users ?? [];
+  const transactions = (dashboard?.transactions ?? []).filter((tx) => {
+    if (txFilter === 'all') return true;
+    if (txFilter === 'pending') return tx.status === 'Pending';
+    return tx.type === txFilter;
+  });
+
+  const navItems: { id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }[] = [
+    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+    { id: 'users', label: 'Users & UID', icon: Users, badge: stats?.totalUsers },
+    { id: 'settings', label: 'Numbers & Links', icon: Settings },
+    {
+      id: 'transactions',
+      label: 'Deposits / Withdraw',
+      icon: Wallet,
+      badge: (stats?.pendingDeposits ?? 0) + (stats?.pendingWithdrawals ?? 0),
+    },
+    { id: 'plans', label: 'Packages', icon: PackageCheck },
+    { id: 'sql', label: 'Supabase SQL', icon: Database },
+  ];
+
+  return (
+    <div className="min-h-screen bg-[#f1f5f9] pb-16">
+      {/* Top Admin Header */}
+      <header className="sticky top-0 z-30 bg-[#041013] text-white border-b border-emerald-900/40 px-4 sm:px-6 py-3">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <NexasLogo className="w-9 h-9 shrink-0" />
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-[17px] font-extrabold tracking-tight">
+                  Nextearn Admin Control
+                </h1>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 text-[#15df82] text-[10.5px] font-bold">
+                  <span className={`w-1.5 h-1.5 rounded-full ${wsConnected ? 'bg-[#15df82] animate-pulse' : 'bg-amber-400'}`} />
+                  {wsConnected ? 'LIVE SYNC' : 'CONNECTING'}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-400">
+                Storage:{' '}
+                <span className="text-emerald-300 font-semibold">
+                  {stats?.storageMode === 'supabase'
+                    ? 'Supabase PostgreSQL + Realtime'
+                    : 'Local Server Store (Add Supabase env vars to switch)'}
+                </span>
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void fetchDashboard()}
+              className="px-3 h-9 rounded-xl bg-white/10 hover:bg-white/15 text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Refresh</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="px-3 h-9 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Lock</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Big Easy-to-Scan Icon Tab Bar */}
+      <div className="bg-white border-b border-slate-200 sticky top-[61px] z-20">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex items-center gap-2 overflow-x-auto">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`px-4 py-2.5 rounded-xl text-[13px] font-bold inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+                  active
+                    ? 'bg-[#041013] text-white shadow-sm'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200/70'
+                }`}
+              >
+                <Icon className={`w-4 h-4 ${active ? 'text-[#15df82]' : 'text-slate-600'}`} />
+                <span>{item.label}</span>
+                {typeof item.badge === 'number' && item.badge > 0 && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold tabular-nums ${
+                      active
+                        ? 'bg-[#15df82] text-[#041013]'
+                        : 'bg-[#067b48] text-white'
+                    }`}
+                  >
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-5">
+        {/* ── TAB 1: OVERVIEW ────────────────────────────────── */}
+        {activeTab === 'overview' && stats && (
+          <div className="space-y-5">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <button
+                type="button"
+                onClick={() => setActiveTab('users')}
+                className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm text-left hover:border-emerald-400 transition-colors cursor-pointer"
+              >
+                <div className="w-11 h-11 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mb-3">
+                  <Users className="w-6 h-6" />
+                </div>
+                <div className="text-[12.5px] font-semibold text-slate-500">
+                  Total Users
+                </div>
+                <div className="text-[26px] font-extrabold text-slate-900 tabular-nums mt-0.5">
+                  {stats.totalUsers}
+                </div>
+                <div className="text-[11.5px] text-rose-600 font-semibold mt-1">
+                  {stats.bannedUsers} Banned
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('plans')}
+                className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm text-left hover:border-emerald-400 transition-colors cursor-pointer"
+              >
+                <div className="w-11 h-11 rounded-2xl bg-emerald-50 text-[#067b48] flex items-center justify-center mb-3">
+                  <PackageCheck className="w-6 h-6" />
+                </div>
+                <div className="text-[12.5px] font-semibold text-slate-500">
+                  Total Packages Bought
+                </div>
+                <div className="text-[26px] font-extrabold text-slate-900 tabular-nums mt-0.5">
+                  {stats.totalPackagesBought}
+                </div>
+                <div className="text-[11.5px] text-emerald-700 font-semibold mt-1 tabular-nums">
+                  ৳{stats.totalInvestedVolume.toFixed(0)} Invested
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setTxFilter('deposit');
+                  setActiveTab('transactions');
+                }}
+                className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm text-left hover:border-emerald-400 transition-colors cursor-pointer"
+              >
+                <div className="w-11 h-11 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mb-3">
+                  <ArrowDownLeft className="w-6 h-6" />
+                </div>
+                <div className="text-[12.5px] font-semibold text-slate-500">
+                  Pending Deposits
+                </div>
+                <div className="text-[26px] font-extrabold text-slate-900 tabular-nums mt-0.5">
+                  {stats.pendingDeposits}
+                </div>
+                <div className="text-[11.5px] text-slate-500 font-semibold mt-1 tabular-nums">
+                  ৳{stats.totalDepositsApproved.toFixed(0)} Approved
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setTxFilter('withdraw');
+                  setActiveTab('transactions');
+                }}
+                className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm text-left hover:border-emerald-400 transition-colors cursor-pointer"
+              >
+                <div className="w-11 h-11 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mb-3">
+                  <ArrowUpRight className="w-6 h-6" />
+                </div>
+                <div className="text-[12.5px] font-semibold text-slate-500">
+                  Pending Withdraws
+                </div>
+                <div className="text-[26px] font-extrabold text-slate-900 tabular-nums mt-0.5">
+                  {stats.pendingWithdrawals}
+                </div>
+                <div className="text-[11.5px] text-slate-500 font-semibold mt-1 tabular-nums">
+                  ৳{stats.totalWithdrawalsApproved.toFixed(0)} Paid
+                </div>
+              </button>
+            </div>
+
+            {/* Quick Action Tiles */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+              <button
+                type="button"
+                onClick={() => setActiveTab('users')}
+                className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm flex items-center gap-3.5 hover:border-emerald-500 transition-colors cursor-pointer text-left"
+              >
+                <div className="w-12 h-12 rounded-2xl bg-[#041013] text-[#15df82] flex items-center justify-center shrink-0">
+                  <Search className="w-6 h-6" />
+                </div>
+                <div>
+                  <div className="text-[15px] font-bold text-slate-900">
+                    Search UID & Balance (+/-)
+                  </div>
+                  <div className="text-[12px] text-slate-500">
+                    Add/deduct balance or ban any user UID
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('settings')}
+                className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm flex items-center gap-3.5 hover:border-emerald-500 transition-colors cursor-pointer text-left"
+              >
+                <div className="w-12 h-12 rounded-2xl bg-[#067b48] text-white flex items-center justify-center shrink-0">
+                  <PhoneCall className="w-6 h-6" />
+                </div>
+                <div>
+                  <div className="text-[15px] font-bold text-slate-900">
+                    Deposit Numbers & Links
+                  </div>
+                  <div className="text-[12px] text-slate-500">
+                    bKash, Nagad, Telegram Group & Support
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setTxFilter('pending');
+                  setActiveTab('transactions');
+                }}
+                className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm flex items-center gap-3.5 hover:border-emerald-500 transition-colors cursor-pointer text-left"
+              >
+                <div className="w-12 h-12 rounded-2xl bg-purple-700 text-white flex items-center justify-center shrink-0">
+                  <CheckCircle2 className="w-6 h-6" />
+                </div>
+                <div>
+                  <div className="text-[15px] font-bold text-slate-900">
+                    Approve Deposits & Payouts
+                  </div>
+                  <div className="text-[12px] text-slate-500">
+                    Instant live balance sync on approval
+                  </div>
+                </div>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ── TAB 2: USERS & UID SEARCH ──────────────────────── */}
+        {activeTab === 'users' && (
+          <div className="space-y-4">
+            <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm flex flex-col sm:flex-row gap-3">
+              <div className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 h-11 flex items-center gap-2.5 focus-within:border-[#067b48]">
+                <Search className="w-4 h-4 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchUid}
+                  onChange={(e) => setSearchUid(e.target.value)}
+                  placeholder="Search by User UID (e.g. NE74259), phone, or name..."
+                  className="w-full bg-transparent text-[14px] text-slate-900 focus:outline-none"
+                />
+              </div>
+              <div className="text-[12.5px] font-semibold text-slate-500 flex items-center px-2 tabular-nums">
+                Showing {users.length} user(s)
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {users.map((u) => {
+                const pkgCount = dashboard?.activePlansByUser[u.id] ?? 0;
+                return (
+                  <div
+                    key={u.id}
+                    className={`bg-white rounded-2xl p-4 border shadow-sm space-y-3 ${
+                      u.isBanned ? 'border-rose-300 bg-rose-50/30' : 'border-slate-100'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <img
+                          src={u.avatar}
+                          alt={u.name}
+                          referrerPolicy="no-referrer"
+                          className="w-12 h-12 rounded-full object-cover border border-slate-200 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-[15px] font-bold text-slate-900 truncate">
+                              {u.name}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md bg-[#041013] text-[#15df82] text-[11px] font-mono-code font-bold">
+                              {u.id}
+                            </span>
+                          </div>
+                          <div className="text-[12.5px] text-slate-500 tabular-nums mt-0.5">
+                            {u.countryCode} {u.phone} · Packages: {pkgCount}
+                          </div>
+                        </div>
+                      </div>
+
+                      <span
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 ${
+                          u.isBanned
+                            ? 'bg-rose-100 text-rose-700'
+                            : 'bg-emerald-100 text-emerald-700'
+                        }`}
+                      >
+                        {u.isBanned ? 'BANNED' : 'ACTIVE'}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-4 gap-2 bg-slate-50 rounded-xl p-2.5 text-center text-[11.5px]">
+                      <div>
+                        <div className="text-slate-500">Main</div>
+                        <div className="font-bold text-slate-900 tabular-nums">
+                          ৳{u.mainBalance.toFixed(0)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-slate-500">Profit</div>
+                        <div className="font-bold text-emerald-600 tabular-nums">
+                          ৳{u.profitBalance.toFixed(0)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-slate-500">Bonus</div>
+                        <div className="font-bold text-purple-600 tabular-nums">
+                          ৳{u.bonusBalance.toFixed(0)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-slate-500">Invested</div>
+                        <div className="font-bold text-blue-600 tabular-nums">
+                          ৳{u.investedBalance.toFixed(0)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAdjustUser(u);
+                          setAdjustWallet('main');
+                          setAdjustAmount('100');
+                        }}
+                        className="flex-1 h-10 rounded-xl bg-[#041013] hover:bg-slate-800 text-white text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Wallet className="w-4 h-4 text-[#15df82]" />
+                        <span>Balance (+/-)</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleBan(u)}
+                        className={`px-4 h-10 rounded-xl text-[12.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                          u.isBanned
+                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                            : 'bg-rose-600 hover:bg-rose-700 text-white'
+                        }`}
+                      >
+                        {u.isBanned ? (
+                          <>
+                            <ShieldCheck className="w-4 h-4" />
+                            <span>Unban</span>
+                          </>
+                        ) : (
+                          <>
+                            <Ban className="w-4 h-4" />
+                            <span>Ban User</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* ── TAB 3: DEPOSIT NUMBERS & LINKS SETTINGS ────────── */}
+        {activeTab === 'settings' && settingsForm && (
+          <form
+            onSubmit={handleSaveSettings}
+            className="bg-white rounded-3xl p-5 sm:p-7 border border-slate-100 shadow-sm space-y-5 max-w-3xl"
+          >
+            <div className="flex items-center gap-3 pb-3 border-b border-slate-100">
+              <div className="w-11 h-11 rounded-2xl bg-emerald-50 text-[#067b48] flex items-center justify-center">
+                <Link2 className="w-6 h-6" />
+              </div>
+              <div>
+                <h2 className="text-[17px] font-bold text-slate-900">
+                  Deposit Numbers, Links & System Limits
+                </h2>
+                <p className="text-[12.5px] text-slate-500">
+                  Changes sync immediately to every connected user account.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-[12.5px] font-bold text-slate-700 mb-1.5">
+                  bKash Deposit Number
+                </label>
+                <input
+                  type="text"
+                  value={settingsForm.bkashNumber}
+                  onChange={(e) =>
+                    setSettingsForm({ ...settingsForm, bkashNumber: e.target.value })
+                  }
+                  className="w-full h-11 px-3.5 rounded-xl border border-slate-200 text-[14px] font-semibold tabular-nums focus:outline-none focus:border-[#067b48]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[12.5px] font-bold text-slate-700 mb-1.5">
+                  Nagad Deposit Number
+                </label>
+                <input
+                  type="text"
+                  value={settingsForm.nagadNumber}
+                  onChange={(e) =>
+                    setSettingsForm({ ...settingsForm, nagadNumber: e.target.value })
+                  }
+                  className="w-full h-11 px-3.5 rounded-xl border border-slate-200 text-[14px] font-semibold tabular-nums focus:outline-none focus:border-[#067b48]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[12.5px] font-bold text-slate-700 mb-1.5">
+                  Official Telegram Group Link
+                </label>
+                <input
+                  type="url"
+                  value={settingsForm.telegramUrl}
+                  onChange={(e) =>
+                    setSettingsForm({ ...settingsForm, telegramUrl: e.target.value })
+                  }
+                  className="w-full h-11 px-3.5 rounded-xl border border-slate-200 text-[14px] focus:outline-none focus:border-[#067b48]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[12.5px] font-bold text-slate-700 mb-1.5">
+                  Customer Service Support Link
+                </label>
+                <input
+                  type="url"
+                  value={settingsForm.supportUrl}
+                  onChange={(e) =>
+                    setSettingsForm({ ...settingsForm, supportUrl: e.target.value })
+                  }
+                  className="w-full h-11 px-3.5 rounded-xl border border-slate-200 text-[14px] focus:outline-none focus:border-[#067b48]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[12.5px] font-bold text-slate-700 mb-1.5">
+                  Customer Service Handle
+                </label>
+                <input
+                  type="text"
+                  value={settingsForm.supportHandle}
+                  onChange={(e) =>
+                    setSettingsForm({ ...settingsForm, supportHandle: e.target.value })
+                  }
+                  className="w-full h-11 px-3.5 rounded-xl border border-slate-200 text-[14px] focus:outline-none focus:border-[#067b48]"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[11.5px] font-bold text-slate-700 mb-1.5">
+                    Min Deposit
+                  </label>
+                  <input
+                    type="number"
+                    value={settingsForm.minDeposit}
+                    onChange={(e) =>
+                      setSettingsForm({
+                        ...settingsForm,
+                        minDeposit: Number(e.target.value),
+                      })
+                    }
+                    className="w-full h-11 px-2.5 rounded-xl border border-slate-200 text-[13.5px] font-bold tabular-nums focus:outline-none focus:border-[#067b48]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11.5px] font-bold text-slate-700 mb-1.5">
+                    Min Withdraw
+                  </label>
+                  <input
+                    type="number"
+                    value={settingsForm.minWithdraw}
+                    onChange={(e) =>
+                      setSettingsForm({
+                        ...settingsForm,
+                        minWithdraw: Number(e.target.value),
+                      })
+                    }
+                    className="w-full h-11 px-2.5 rounded-xl border border-slate-200 text-[13.5px] font-bold tabular-nums focus:outline-none focus:border-[#067b48]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11.5px] font-bold text-slate-700 mb-1.5">
+                    Reg Bonus
+                  </label>
+                  <input
+                    type="number"
+                    value={settingsForm.regBonus}
+                    onChange={(e) =>
+                      setSettingsForm({
+                        ...settingsForm,
+                        regBonus: Number(e.target.value),
+                      })
+                    }
+                    className="w-full h-11 px-2.5 rounded-xl border border-slate-200 text-[13.5px] font-bold tabular-nums focus:outline-none focus:border-[#067b48]"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[12.5px] font-bold text-slate-700 mb-1.5">
+                Homepage Latest Notice Banner
+              </label>
+              <textarea
+                rows={2}
+                value={settingsForm.latestNotice}
+                onChange={(e) =>
+                  setSettingsForm({ ...settingsForm, latestNotice: e.target.value })
+                }
+                className="w-full p-3 rounded-xl border border-slate-200 text-[13.5px] focus:outline-none focus:border-[#067b48]"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="w-full sm:w-auto px-7 h-12 rounded-full bg-gradient-to-r from-[#041013] via-[#067b48] to-[#16c465] text-white font-bold text-[14.5px] inline-flex items-center justify-center gap-2 shadow-md cursor-pointer"
+            >
+              <Save className="w-4 h-4" />
+              <span>Save & Push Live to User Panel</span>
+            </button>
+          </form>
+        )}
+
+        {/* ── TAB 4: TRANSACTIONS (DEPOSITS & WITHDRAWALS) ─────── */}
+        {activeTab === 'transactions' && (
+          <div className="space-y-4">
+            <div className="flex items-center gap-2 overflow-x-auto pb-1">
+              {([
+                { id: 'all', label: 'All Records' },
+                { id: 'pending', label: 'Pending Approval' },
+                { id: 'deposit', label: 'Deposits' },
+                { id: 'withdraw', label: 'Withdrawals' },
+              ] as const).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setTxFilter(tab.id)}
+                  className={`px-4 py-2 rounded-xl text-[13px] font-bold whitespace-nowrap shrink-0 cursor-pointer ${
+                    txFilter === tab.id
+                      ? 'bg-[#041013] text-white'
+                      : 'bg-white text-slate-700 border border-slate-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="bg-white rounded-2xl border border-slate-100 shadow-sm divide-y divide-slate-100">
+              {transactions.length === 0 ? (
+                <div className="p-8 text-center text-[13.5px] text-slate-500">
+                  No transactions match this filter.
+                </div>
+              ) : (
+                transactions.map((tx) => (
+                  <div
+                    key={tx.id}
+                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-[14.5px] font-bold text-slate-900">
+                          {tx.title}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px] font-mono-code font-bold">
+                          UID: {tx.userUid || 'N/A'}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold ${
+                            tx.status === 'Pending'
+                              ? 'bg-amber-100 text-amber-800'
+                              : tx.status === 'Rejected'
+                              ? 'bg-rose-100 text-rose-700'
+                              : 'bg-emerald-100 text-emerald-700'
+                          }`}
+                        >
+                          {tx.status}
+                        </span>
+                      </div>
+                      <div className="text-[12.5px] text-slate-500">
+                        {tx.method} · {tx.timestamp} · ID: {tx.id}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                      <span
+                        className={`text-[16px] font-extrabold tabular-nums ${
+                          tx.isCredit ? 'text-emerald-600' : 'text-rose-600'
+                        }`}
+                      >
+                        {tx.isCredit ? '+' : '-'}৳{tx.amount.toFixed(2)}
+                      </span>
+
+                      {tx.status === 'Pending' && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleProcessTx(tx.id, 'approve')}
+                            className="px-3 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[12px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Approve</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleProcessTx(tx.id, 'reject')}
+                            className="px-3 h-9 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[12px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            <span>Reject</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ── TAB 5: INVESTMENT PLANS CONTROL ────────────────── */}
+        {activeTab === 'plans' && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {Object.values(planDrafts).map((plan) => (
+              <div
+                key={plan.id}
+                className="bg-white rounded-2xl p-5 border border-slate-100 shadow-sm space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="text-[16px] font-bold text-slate-900">
+                    {plan.title}
+                  </h3>
+                  <span className="text-[12px] font-bold text-[#067b48] bg-emerald-50 px-2.5 py-1 rounded-full">
+                    Sold: {plan.purchasedCount}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 text-[12.5px]">
+                  <div>
+                    <label className="block text-slate-500 font-semibold mb-1">
+                      Price (BDT)
+                    </label>
+                    <input
+                      type="number"
+                      value={plan.price}
+                      onChange={(e) =>
+                        setPlanDrafts((prev) => ({
+                          ...prev,
+                          [plan.id]: { ...plan, price: Number(e.target.value) },
+                        }))
+                      }
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 font-bold tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-500 font-semibold mb-1">
+                      Daily Income (BDT)
+                    </label>
+                    <input
+                      type="number"
+                      value={plan.dailyIncome}
+                      onChange={(e) =>
+                        setPlanDrafts((prev) => ({
+                          ...prev,
+                          [plan.id]: {
+                            ...plan,
+                            dailyIncome: Number(e.target.value),
+                          },
+                        }))
+                      }
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 font-bold tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-500 font-semibold mb-1">
+                      Cycle Days
+                    </label>
+                    <input
+                      type="number"
+                      value={plan.cycleDays}
+                      onChange={(e) =>
+                        setPlanDrafts((prev) => ({
+                          ...prev,
+                          [plan.id]: { ...plan, cycleDays: Number(e.target.value) },
+                        }))
+                      }
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 font-bold tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-500 font-semibold mb-1">
+                      Max Limit
+                    </label>
+                    <input
+                      type="number"
+                      value={plan.maxLimit}
+                      onChange={(e) =>
+                        setPlanDrafts((prev) => ({
+                          ...prev,
+                          [plan.id]: { ...plan, maxLimit: Number(e.target.value) },
+                        }))
+                      }
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 font-bold tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between pt-2">
+                  <span className="text-[12.5px] text-slate-600 font-semibold tabular-nums">
+                    Total Return: ৳{(plan.dailyIncome * plan.cycleDays).toFixed(0)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleSavePlan(plan.id)}
+                    className="px-4 h-10 rounded-xl bg-[#041013] hover:bg-slate-800 text-white text-[12.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Save className="w-3.5 h-3.5 text-[#15df82]" />
+                    <span>Save Plan</span>
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* ── TAB 6: SUPABASE SQL & ENV GUIDE ─────────────────── */}
+        {activeTab === 'sql' && (
+          <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-100 shadow-sm space-y-4">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div>
+                <h2 className="text-[17px] font-bold text-slate-900">
+                  Supabase Connection & SQL Tables
+                </h2>
+                <p className="text-[12.5px] text-slate-500">
+                  Set <code className="font-mono-code">SUPABASE_URL</code>,{' '}
+                  <code className="font-mono-code">SUPABASE_ANON_KEY</code>, and{' '}
+                  <code className="font-mono-code">SUPABASE_SERVICE_ROLE_KEY</code> in environment variables and run <code className="font-mono-code">/supabase/schema.sql</code> in Supabase SQL Editor.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(SUPABASE_SQL_SNIPPET);
+                    showToast('Core SQL copied! Full script is in /supabase/schema.sql');
+                  } catch {
+                    showToast('Copy failed.');
+                  }
+                }}
+                className="px-4 h-10 rounded-xl bg-[#067b48] text-white text-[12.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ClipboardCopy className="w-4 h-4" />
+                <span>Copy Core SQL</span>
+              </button>
+            </div>
+
+            <pre className="bg-[#041013] text-emerald-200 rounded-2xl p-4 text-[12px] font-mono-code overflow-x-auto leading-relaxed">
+              {SUPABASE_SQL_SNIPPET}
+            </pre>
+          </div>
+        )}
+      </main>
+
+      {/* Balance Add / Deduct Modal */}
+      {adjustUser && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-[17px] font-bold text-slate-900">
+                  Adjust Balance · {adjustUser.id}
+                </h3>
+                <p className="text-[12.5px] text-slate-500">
+                  {adjustUser.name} ({adjustUser.countryCode} {adjustUser.phone})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAdjustUser(null)}
+                className="p-2 rounded-full hover:bg-slate-100 text-slate-500 cursor-pointer"
+              >
+                <XCircle className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              {(['main', 'profit', 'bonus'] as const).map((w) => (
+                <button
+                  key={w}
+                  type="button"
+                  onClick={() => setAdjustWallet(w)}
+                  className={`h-10 rounded-xl text-[12.5px] font-bold capitalize border cursor-pointer ${
+                    adjustWallet === w
+                      ? 'bg-[#041013] text-white border-[#041013]'
+                      : 'bg-slate-50 text-slate-700 border-slate-200'
+                  }`}
+                >
+                  {w} (৳
+                  {w === 'main'
+                    ? adjustUser.mainBalance.toFixed(0)
+                    : w === 'profit'
+                    ? adjustUser.profitBalance.toFixed(0)
+                    : adjustUser.bonusBalance.toFixed(0)}
+                  )
+                </button>
+              ))}
+            </div>
+
+            <div>
+              <label className="block text-[12.5px] font-bold text-slate-700 mb-1">
+                Amount (BDT)
+              </label>
+              <input
+                type="number"
+                value={adjustAmount}
+                onChange={(e) => setAdjustAmount(e.target.value)}
+                className="w-full h-11 px-3.5 rounded-xl border border-slate-200 text-[16px] font-bold tabular-nums focus:outline-none focus:border-[#067b48]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[12.5px] font-bold text-slate-700 mb-1">
+                Note (Optional)
+              </label>
+              <input
+                type="text"
+                value={adjustNote}
+                onChange={(e) => setAdjustNote(e.target.value)}
+                placeholder="e.g. Manual top-up or correction"
+                className="w-full h-11 px-3.5 rounded-xl border border-slate-200 text-[13.5px] focus:outline-none focus:border-[#067b48]"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => void handleBalanceAdjust('add')}
+                className="h-12 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[14px] inline-flex items-center justify-center gap-1.5 shadow cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add (+)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleBalanceAdjust('deduct')}
+                className="h-12 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-[14px] inline-flex items-center justify-center gap-1.5 shadow cursor-pointer"
+              >
+                <Minus className="w-4 h-4" />
+                <span>Deduct (-)</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {toast && (
+        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-[60] bg-[#041013] text-white px-4 py-2.5 rounded-full shadow-xl border border-emerald-500/30 flex items-center gap-2 text-[13px] font-semibold whitespace-nowrap">
+          <ShieldAlert className="w-4 h-4 text-[#15df82] shrink-0" />
+          <span>{toast}</span>
+        </div>
+      )}
+    </div>
+  );
+}
