@@ -5,6 +5,10 @@
   "compatibility_date": "2025-04-01",
   "compatibility_flags": ["nodejs_compat"],
   "keep_vars": true,
+  "vars": {
+    "SUPABASE_URL": "https://yiqykuvnsxqtijcvkeny.supabase.co",
+    "SUPABASE_ANON_KEY": "sb_publishable_ytECS_Qt6R8638IEHuHZvg_h2hpjm8W"
+  },
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",

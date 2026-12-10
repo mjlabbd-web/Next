@@ -334,8 +334,17 @@ function UserApp() {
       });
     });
 
+    const syncInterval = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      const wsOpen = wsRef.current?.readyState === WebSocket.OPEN;
+      if (!wsOpen) {
+        void refreshUserState();
+      }
+    }, 6000);
+
     return () => {
       cancelled = true;
+      window.clearInterval(syncInterval);
       if (debounceTimer) window.clearTimeout(debounceTimer);
       cleanupSupabase?.();
       if (ws) {

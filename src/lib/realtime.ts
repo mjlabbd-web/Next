@@ -10,13 +10,26 @@ let configPromise: Promise<RealtimeConfig | null> | null = null;
 let cachedClient: SupabaseClient | null = null;
 let cachedClientKey = '';
 
+function getBuildTimeRealtimeConfig(): RealtimeConfig | null {
+  const url = String(import.meta.env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  const anonKey = String(import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
+  if (url && anonKey) {
+    return { url, anonKey };
+  }
+  return null;
+}
+
 export async function fetchRealtimeConfig(): Promise<RealtimeConfig | null> {
   if (cachedConfig !== undefined) return cachedConfig;
   if (configPromise) return configPromise;
 
   configPromise = fetch('/api/public/config', { method: 'GET' })
     .then(async (res) => {
-      if (!res.ok) return null;
+      if (!res.ok) {
+        const fallback = getBuildTimeRealtimeConfig();
+        cachedConfig = fallback;
+        return fallback;
+      }
       const data = (await res.json()) as {
         realtime?: { url?: string; anonKey?: string } | null;
       };
@@ -27,12 +40,14 @@ export async function fetchRealtimeConfig(): Promise<RealtimeConfig | null> {
         };
         return cachedConfig;
       }
-      cachedConfig = null;
-      return null;
+      const fallback = getBuildTimeRealtimeConfig();
+      cachedConfig = fallback;
+      return fallback;
     })
     .catch(() => {
-      cachedConfig = null;
-      return null;
+      const fallback = getBuildTimeRealtimeConfig();
+      cachedConfig = fallback;
+      return fallback;
     })
     .finally(() => {
       configPromise = null;

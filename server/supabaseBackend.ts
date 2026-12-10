@@ -91,19 +91,25 @@ function resolveWorkerEnv(env: WorkerSupabaseEnv): {
     'NEXT_PUBLIC_SUPABASE_URL',
     'PUBLIC_SUPABASE_URL',
     'SUPABASE_PROJECT_URL',
+    'SUPABASE_PROJECT_URL_KEY',
+    'PROJECT_URL',
   ]);
   const anonKey = pickEnvVar(env, [
     'SUPABASE_ANON_KEY',
     'VITE_SUPABASE_ANON_KEY',
     'NEXT_PUBLIC_SUPABASE_ANON_KEY',
     'PUBLIC_SUPABASE_ANON_KEY',
+    'SUPABASE_ANON',
+    'ANON_KEY',
   ]);
   const serviceRoleKey = pickEnvVar(env, [
     'SUPABASE_SERVICE_ROLE_KEY',
     'SUPABASE_SERVICE_KEY',
     'SUPABASE_SECRET_KEY',
     'SUPABASE_SERVICE_ROLE',
+    'SUPABASE_SERVICE_ROLE_SECRET',
     'VITE_SUPABASE_SERVICE_ROLE_KEY',
+    'SERVICE_ROLE_KEY',
   ]);
   const adminPasscode = pickEnvVar(env, ['ADMIN_PASSCODE']);
   return {
@@ -1547,6 +1553,7 @@ export async function handleWorkerApiRequest(
       hasUrl: Boolean(supabaseUrl),
       hasAnonKey: Boolean(anonKey),
       hasServiceRoleKey: Boolean(serviceRoleKey),
+      realtimeReady: Boolean(supabaseUrl && anonKey),
     });
   }
 
