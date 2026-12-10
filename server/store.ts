@@ -816,10 +816,20 @@ class NextearnStore {
 
   private async getStoredUserByPhone(phone: string): Promise<StoredUser | null> {
     const clean = phone.replace(/\D/g, '');
-    const stripped = clean.replace(/^0+/, '');
+    const withoutCountry =
+      clean.startsWith('880') && clean.length >= 12 ? clean.slice(3) : clean;
+    const stripped = withoutCountry.replace(/^0+/, '');
     if (this.isSupabaseEnabled()) {
       const candidates = Array.from(
-        new Set([clean, stripped, stripped ? `0${stripped}` : ''].filter(Boolean))
+        new Set(
+          [
+            clean,
+            withoutCountry,
+            stripped,
+            stripped ? `0${stripped}` : '',
+            stripped ? `880${stripped}` : '',
+          ].filter(Boolean)
+        )
       );
       const { data, error } = await this.getSupabase()
         .from('nextearn_users')

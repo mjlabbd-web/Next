@@ -23,6 +23,95 @@ export interface WorkerSupabaseEnv {
   SUPABASE_ANON_KEY?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
   ADMIN_PASSCODE?: string;
+  [key: string]: unknown;
+}
+
+function cleanEnvValue(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().replace(/^["']|["']$/g, '').trim();
+}
+
+function pickEnvVar(
+  env: WorkerSupabaseEnv,
+  candidates: string[]
+): string {
+  const entries = Object.entries(env ?? {});
+  for (const name of candidates) {
+    const direct = cleanEnvValue(env?.[name]);
+    if (direct) return direct;
+    const lower = name.toLowerCase();
+    for (const [k, v] of entries) {
+      if (k.toLowerCase() === lower) {
+        const cleaned = cleanEnvValue(v);
+        if (cleaned) return cleaned;
+      }
+    }
+  }
+  // Fallback to globalThis.process.env when nodejs_compat populates it
+  try {
+    const procEnv = (globalThis as { process?: { env?: Record<string, unknown> } }).process?.env;
+    if (procEnv) {
+      const procEntries = Object.entries(procEnv);
+      for (const name of candidates) {
+        const direct = cleanEnvValue(procEnv[name]);
+        if (direct) return direct;
+        const lower = name.toLowerCase();
+        for (const [k, v] of procEntries) {
+          if (k.toLowerCase() === lower) {
+            const cleaned = cleanEnvValue(v);
+            if (cleaned) return cleaned;
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return '';
+}
+
+function normalizeSupabaseUrl(raw: string): string {
+  if (!raw) return '';
+  let url = raw.replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(url)) {
+    url = `https://${url}`;
+  }
+  return url;
+}
+
+function resolveWorkerEnv(env: WorkerSupabaseEnv): {
+  supabaseUrl: string;
+  anonKey: string;
+  serviceRoleKey: string;
+  adminPasscode: string;
+} {
+  const rawUrl = pickEnvVar(env, [
+    'SUPABASE_URL',
+    'VITE_SUPABASE_URL',
+    'NEXT_PUBLIC_SUPABASE_URL',
+    'PUBLIC_SUPABASE_URL',
+    'SUPABASE_PROJECT_URL',
+  ]);
+  const anonKey = pickEnvVar(env, [
+    'SUPABASE_ANON_KEY',
+    'VITE_SUPABASE_ANON_KEY',
+    'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+    'PUBLIC_SUPABASE_ANON_KEY',
+  ]);
+  const serviceRoleKey = pickEnvVar(env, [
+    'SUPABASE_SERVICE_ROLE_KEY',
+    'SUPABASE_SERVICE_KEY',
+    'SUPABASE_SECRET_KEY',
+    'SUPABASE_SERVICE_ROLE',
+    'VITE_SUPABASE_SERVICE_ROLE_KEY',
+  ]);
+  const adminPasscode = pickEnvVar(env, ['ADMIN_PASSCODE']);
+  return {
+    supabaseUrl: normalizeSupabaseUrl(rawUrl),
+    anonKey,
+    serviceRoleKey,
+    adminPasscode,
+  };
 }
 
 interface StoredUser extends UserAccount {
@@ -258,20 +347,16 @@ async function verifyStoredSecret(secret: string, storedHash: string): Promise<b
 
 class WorkerSupabaseStore {
   private sb: SupabaseClient;
-  private env: WorkerSupabaseEnv;
+  private adminPasscode: string;
 
-  constructor(env: WorkerSupabaseEnv) {
-    this.env = env;
-    this.sb = createClient(
-      env.SUPABASE_URL!.trim(),
-      env.SUPABASE_SERVICE_ROLE_KEY!.trim(),
-      {
-        auth: {
-          persistSession: false,
-          autoRefreshToken: false,
-        },
-      }
-    );
+  constructor(supabaseUrl: string, serviceRoleKey: string, adminPasscode: string) {
+    this.adminPasscode = adminPasscode;
+    this.sb = createClient(supabaseUrl, serviceRoleKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+      },
+    });
   }
 
   private mapSettingsRow(row: Record<string, unknown> | null): AppSettings {
@@ -402,7 +487,7 @@ class WorkerSupabaseStore {
   }
 
   public async getAdminAuthStatus(): Promise<{ configured: boolean; envConfigured: boolean }> {
-    const envPass = this.env.ADMIN_PASSCODE?.trim();
+    const envPass = this.adminPasscode;
     if (envPass) {
       return { configured: true, envConfigured: true };
     }
@@ -436,7 +521,7 @@ class WorkerSupabaseStore {
   }
 
   public async verifyAdminPasscode(passcode: string): Promise<boolean> {
-    const envPass = this.env.ADMIN_PASSCODE?.trim();
+    const envPass = this.adminPasscode;
     if (envPass) {
       return constantTimeEqualStrings(passcode, envPass);
     }
@@ -622,9 +707,19 @@ class WorkerSupabaseStore {
 
   private async getStoredUserByPhone(phone: string): Promise<StoredUser | null> {
     const clean = phone.replace(/\D/g, '');
-    const stripped = clean.replace(/^0+/, '');
+    const withoutCountry =
+      clean.startsWith('880') && clean.length >= 12 ? clean.slice(3) : clean;
+    const stripped = withoutCountry.replace(/^0+/, '');
     const candidates = Array.from(
-      new Set([clean, stripped, stripped ? `0${stripped}` : ''].filter(Boolean))
+      new Set(
+        [
+          clean,
+          withoutCountry,
+          stripped,
+          stripped ? `0${stripped}` : '',
+          stripped ? `880${stripped}` : '',
+        ].filter(Boolean)
+      )
     );
     if (candidates.length === 0) return null;
 
@@ -1442,28 +1537,32 @@ export async function handleWorkerApiRequest(
   const path = url.pathname;
   const method = request.method.toUpperCase();
 
-  const supabaseUrl = env.SUPABASE_URL?.trim() || '';
-  const serviceRoleKey = env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '';
-  const anonKey = env.SUPABASE_ANON_KEY?.trim() || '';
+  const resolved = resolveWorkerEnv(env ?? {});
+  const { supabaseUrl, anonKey, serviceRoleKey, adminPasscode } = resolved;
 
   if (path === '/api/health' && method === 'GET') {
     return jsonResponse({
       ok: Boolean(supabaseUrl && serviceRoleKey),
       storage: supabaseUrl && serviceRoleKey ? 'supabase' : 'unconfigured',
+      hasUrl: Boolean(supabaseUrl),
+      hasAnonKey: Boolean(anonKey),
+      hasServiceRoleKey: Boolean(serviceRoleKey),
     });
   }
 
   if (!supabaseUrl || !serviceRoleKey) {
+    const missing: string[] = [];
+    if (!supabaseUrl) missing.push('SUPABASE_URL');
+    if (!serviceRoleKey) missing.push('SUPABASE_SERVICE_ROLE_KEY');
     return jsonResponse(
       {
-        error:
-          'Server database is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Workers Variables & Secrets.',
+        error: `Missing ${missing.join(' & ')} in Cloudflare Workers Runtime Settings -> Variables and Secrets.`,
       },
       503
     );
   }
 
-  const store = new WorkerSupabaseStore(env);
+  const store = new WorkerSupabaseStore(supabaseUrl, serviceRoleKey, adminPasscode);
 
   try {
     // Public Config (+ public anon key for optional client Supabase Realtime)
