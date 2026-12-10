@@ -6,6 +6,8 @@ import {
   ArrowUpRight,
   BadgeCheck,
   Bell,
+  Check,
+  Copy,
   CreditCard,
   Eye,
   EyeOff,
@@ -80,6 +82,27 @@ const LIVE_FEED_POOL: Omit<LiveActivityEntry, 'id'>[] = [
   },
 ];
 
+const CARTOON_AVATAR = '/src/assets/images/cartoon_member_avatar_1796918562954.jpg';
+
+function toSafeExternalUrl(rawValue: string | undefined, fallback: string): string {
+  const trimmed = (rawValue || '').trim();
+  if (!trimmed) return fallback;
+  const normalized = trimmed.startsWith('@')
+    ? `https://t.me/${trimmed.slice(1)}`
+    : /^t\.me\//i.test(trimmed)
+    ? `https://${trimmed}`
+    : trimmed;
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    // fallback if invalid URL
+  }
+  return fallback;
+}
+
 interface HomePageProps {
   user: UserAccount;
   notices: NoticeItem[];
@@ -90,6 +113,7 @@ interface HomePageProps {
   onChangeLanguage: (lang: Language) => void;
   onNavigate: (page: AppPage) => void;
   onOpenNotices: () => void;
+  onShowToast?: (msg: string) => void;
 }
 
 export function HomePage({
@@ -102,9 +126,11 @@ export function HomePage({
   onChangeLanguage,
   onNavigate,
   onOpenNotices,
+  onShowToast,
 }: HomePageProps) {
   const t = getCopy(lang);
   const [hideBalance, setHideBalance] = useState(false);
+  const [uidCopied, setUidCopied] = useState(false);
   const [feedItems, setFeedItems] = useState<LiveActivityEntry[]>(() =>
     LIVE_FEED_POOL.slice(0, 4).map((item, idx) => ({
       ...item,
@@ -171,6 +197,28 @@ export function HomePage({
     if (cat === 'Deposit') return t.deposit;
     if (cat === 'Withdraw') return t.withdraw;
     return t.teamCommission;
+  };
+
+  const telegramHref = toSafeExternalUrl(
+    settings?.telegramUrl,
+    'https://t.me/NextearnOfficial'
+  );
+  const supportHref = toSafeExternalUrl(
+    settings?.supportUrl || settings?.supportHandle,
+    'https://t.me/NextearnSupport'
+  );
+
+  const handleCopyUid = async () => {
+    try {
+      await navigator.clipboard.writeText(user.id);
+    } catch {
+      // ignore clipboard errors
+    }
+    setUidCopied(true);
+    onShowToast?.(
+      lang === 'bn' ? `UID কপি হয়েছে: ${user.id}` : `UID copied: ${user.id}`
+    );
+    setTimeout(() => setUidCopied(false), 1800);
   };
 
   return (
@@ -247,15 +295,15 @@ export function HomePage({
             </div>
           </header>
 
-          {/* User Avatar & Active Badge Row */}
+          {/* User Animated 3D Cartoon Avatar, UID Copy & Active Badge Row */}
           <div className="flex items-center justify-between gap-3 mb-6">
             <div className="flex items-center gap-3.5 min-w-0">
               <button
                 onClick={() => onNavigate('profile')}
-                className="w-[58px] h-[58px] rounded-full border-2 border-white/90 overflow-hidden shrink-0 shadow-md cursor-pointer bg-slate-800"
+                className="w-[60px] h-[60px] rounded-full border-2 border-[#15df82]/80 overflow-hidden shrink-0 cursor-pointer bg-[#061c20] animate-avatar-3d"
               >
                 <img
-                  src={user.avatar}
+                  src={CARTOON_AVATAR}
                   alt={user.name}
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover"
@@ -273,9 +321,24 @@ export function HomePage({
                     <BadgeCheck className="w-[18px] h-[18px] text-[#38bdf8] fill-[#0284c7] shrink-0" />
                   )}
                 </div>
-                <p className="text-[12px] text-slate-300 font-medium mt-0.5 tabular-nums">
-                  ID: {user.id}
-                </p>
+                <div className="flex items-center gap-1.5 mt-1">
+                  <span className="text-[12px] text-slate-200 font-semibold tabular-nums font-mono-code">
+                    ID: {user.id}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopyUid}
+                    aria-label="Copy UID"
+                    title="Copy UID"
+                    className="w-6 h-6 rounded-md bg-white/10 hover:bg-white/20 text-emerald-300 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                  >
+                    {uidCopied ? (
+                      <Check className="w-3.5 h-3.5 text-[#15df82]" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -377,11 +440,13 @@ export function HomePage({
           </button>
         </div>
 
-        {/* Two Large Gradient Feature Cards Side-by-Side: Telegram Official Group & Customer Service */}
+        {/* Two Large Gradient Feature Cards Side-by-Side: Direct Telegram Group & Telegram Customer Service */}
         <div className="grid grid-cols-2 gap-3.5">
-          {/* Join Official Group (Telegram) Card */}
-          <button
-            onClick={() => onNavigate('community')}
+          {/* Join Official Group (Direct Telegram Group Link) */}
+          <a
+            href={telegramHref}
+            target="_blank"
+            rel="noopener noreferrer"
             className="text-left rounded-[20px] p-4 sm:p-5 bg-gradient-to-br from-[#067b48] to-[#023820] text-white shadow-md relative overflow-hidden min-h-[154px] flex flex-col justify-between group cursor-pointer active:scale-[0.98] transition-transform"
           >
             <div
@@ -414,11 +479,13 @@ export function HomePage({
             <span className="absolute bottom-3.5 right-3.5 w-9 h-9 rounded-full bg-white/15 group-hover:bg-white/25 flex items-center justify-center transition-colors">
               <ArrowRight className="w-4 h-4 text-white/90" />
             </span>
-          </button>
+          </a>
 
-          {/* Customer Service (Support) Card */}
-          <button
-            onClick={() => onNavigate('customer-service')}
+          {/* Customer Service (Direct Telegram Support ID Link) */}
+          <a
+            href={supportHref}
+            target="_blank"
+            rel="noopener noreferrer"
             className="text-left rounded-[20px] p-4 sm:p-5 bg-gradient-to-br from-[#4d1e9a] to-[#23094a] text-white shadow-md relative overflow-hidden min-h-[154px] flex flex-col justify-between group cursor-pointer active:scale-[0.98] transition-transform"
           >
             <div
@@ -445,7 +512,7 @@ export function HomePage({
             <span className="absolute bottom-3.5 right-3.5 w-9 h-9 rounded-full bg-white/15 group-hover:bg-white/25 flex items-center justify-center transition-colors">
               <ArrowRight className="w-4 h-4 text-white/90" />
             </span>
-          </button>
+          </a>
         </div>
 
         {/* Latest Notice Card */}

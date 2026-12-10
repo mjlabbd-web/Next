@@ -58,7 +58,7 @@ export const COMMISSION_RATES = {
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const DB_FILE = path.join(DATA_DIR, 'nextearn-db.json');
 
-const DEFAULT_AVATAR = '/src/assets/images/user_profile_avatar_1796905141539.jpg';
+const DEFAULT_AVATAR = '/src/assets/images/cartoon_member_avatar_1796918562954.jpg';
 
 const DEFAULT_SETTINGS: AppSettings = {
   bkashNumber: '01789-083100',

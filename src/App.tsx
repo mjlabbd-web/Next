@@ -692,6 +692,7 @@ function UserApp() {
             onChangeLanguage={handleChangeLanguage}
             onNavigate={handleNavigate}
             onOpenNotices={handleOpenNotices}
+            onShowToast={showToast}
           />
         )}
         {activePage === 'plan' && (
@@ -727,6 +728,7 @@ function UserApp() {
             onOpenCompanyProfile={() => setCompanyModalOpen(true)}
             onOpenAppDownload={() => setDownloadModalOpen(true)}
             onLogout={handleLogout}
+            onShowToast={showToast}
           />
         )}
         {activePage === 'deposit' && (

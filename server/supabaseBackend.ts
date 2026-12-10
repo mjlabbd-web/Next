@@ -133,7 +133,7 @@ const COMMISSION_RATES = {
   level3: 0.01,
 };
 
-const DEFAULT_AVATAR = '/src/assets/images/user_profile_avatar_1796905141539.jpg';
+const DEFAULT_AVATAR = '/src/assets/images/cartoon_member_avatar_1796918562954.jpg';
 
 const DEFAULT_SETTINGS: AppSettings = {
   bkashNumber: '01789-083100',

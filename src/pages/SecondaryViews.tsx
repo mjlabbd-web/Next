@@ -30,6 +30,10 @@ import {
 import { MIN_DEPOSIT, MIN_WITHDRAW } from '../data/mockData';
 import { getCopy } from '../i18n';
 
+const BKASH_LOGO = '/assets/aistudio/images__1___3__e2d7830b.jpeg';
+const NAGAD_LOGO =
+  '/assets/aistudio/nagan-logo-mobile-banking-app-icon-transparent-background-free-png_b09158e0.png';
+
 /* ─── My Plan View ────────────────────────────────────────── */
 export function MyPlanView({
   activePlans,
@@ -270,13 +274,21 @@ export function WithdrawView({
                   key={m}
                   type="button"
                   onClick={() => setMethod(m)}
-                  className={`h-[46px] rounded-xl font-bold text-[14px] border transition-all cursor-pointer ${
+                  className={`h-[52px] px-3 rounded-xl font-bold text-[14px] border transition-all cursor-pointer flex items-center justify-center gap-2.5 ${
                     method === m
-                      ? 'border-rose-500 bg-rose-50 text-rose-700'
-                      : 'border-slate-200 bg-white text-slate-700'
+                      ? m === 'bKash'
+                        ? 'border-[#e2136e] bg-[#fdf2f7] text-[#e2136e] shadow-xs'
+                        : 'border-[#e83c17] bg-[#fff5f0] text-[#e83c17] shadow-xs'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
                   }`}
                 >
-                  {m}
+                  <img
+                    src={m === 'bKash' ? BKASH_LOGO : NAGAD_LOGO}
+                    alt={m}
+                    referrerPolicy="no-referrer"
+                    className="w-7 h-7 rounded-lg object-contain bg-white p-0.5 border border-slate-100 shrink-0"
+                  />
+                  <span>{m}</span>
                 </button>
               ))}
             </div>

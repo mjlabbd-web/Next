@@ -1,9 +1,11 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ArrowUpRight,
   Building2,
+  Check,
   ChevronRight,
   ClipboardList,
+  Copy,
   CreditCard,
   FileText,
   LogOut,
@@ -13,6 +15,8 @@ import {
 import { AppPage, Language, UserAccount } from '../types';
 import { getCopy } from '../i18n';
 
+const CARTOON_AVATAR = '/src/assets/images/cartoon_member_avatar_1796918562954.jpg';
+
 interface ProfilePageProps {
   user: UserAccount;
   lang: Language;
@@ -20,6 +24,7 @@ interface ProfilePageProps {
   onOpenCompanyProfile: () => void;
   onOpenAppDownload: () => void;
   onLogout: () => void;
+  onShowToast?: (msg: string) => void;
 }
 
 export function ProfilePage({
@@ -29,9 +34,24 @@ export function ProfilePage({
   onOpenCompanyProfile,
   onOpenAppDownload,
   onLogout,
+  onShowToast,
 }: ProfilePageProps) {
   const t = getCopy(lang);
+  const [uidCopied, setUidCopied] = useState(false);
   const totalBalance = user.mainBalance + user.profitBalance + user.bonusBalance;
+
+  const handleCopyUid = async () => {
+    try {
+      await navigator.clipboard.writeText(user.id);
+    } catch {
+      // ignore clipboard error
+    }
+    setUidCopied(true);
+    onShowToast?.(
+      lang === 'bn' ? `UID কপি হয়েছে: ${user.id}` : `UID copied: ${user.id}`
+    );
+    setTimeout(() => setUidCopied(false), 1800);
+  };
 
   return (
     <div className="min-h-screen bg-[#f4f7fb] pb-24 lg:pb-12">
@@ -43,9 +63,9 @@ export function ProfilePage({
         />
 
         <div className="max-w-3xl mx-auto flex items-center gap-4 relative z-10">
-          <div className="w-[68px] h-[68px] rounded-full border-2 border-white/90 overflow-hidden shadow-md shrink-0 bg-slate-800">
+          <div className="w-[70px] h-[70px] rounded-full border-2 border-white/95 overflow-hidden shrink-0 bg-[#061c20] animate-avatar-3d">
             <img
-              src={user.avatar}
+              src={CARTOON_AVATAR}
               alt={user.name}
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover"
@@ -55,9 +75,24 @@ export function ProfilePage({
             <h1 className="text-[19px] font-bold text-white leading-snug truncate">
               {t.helloUser} {user.name}
             </h1>
-            <p className="text-[14px] font-semibold text-white/90 mt-0.5 tabular-nums">
-              ID: {user.id}
-            </p>
+            <div className="flex items-center gap-2 mt-1">
+              <p className="text-[14px] font-semibold text-white/95 tabular-nums font-mono-code">
+                ID: {user.id}
+              </p>
+              <button
+                type="button"
+                onClick={handleCopyUid}
+                aria-label="Copy UID"
+                title="Copy UID"
+                className="w-7 h-7 rounded-lg bg-white/20 hover:bg-white/30 text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              >
+                {uidCopied ? (
+                  <Check className="w-3.5 h-3.5 text-[#a7f3d0]" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
           </div>
         </div>
       </section>

@@ -25,31 +25,9 @@ interface DepositPageProps {
   onShowToast: (msg: string) => void;
 }
 
-function BkashBirdIcon({ className = 'w-6 h-6' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
-      <path d="M5 6L18 14L11 21L5 6Z" fill="currentColor" opacity="0.95" />
-      <path d="M18 14L27 11L19 19L18 14Z" fill="currentColor" opacity="0.8" />
-      <path d="M11 21L18 14L19 26L11 21Z" fill="currentColor" opacity="0.9" />
-      <path d="M19 19L26 23L19 26L19 19Z" fill="currentColor" opacity="0.7" />
-    </svg>
-  );
-}
-
-function NagadIcon({ className = 'w-6 h-6' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
-      <circle cx="16" cy="16" r="10" stroke="currentColor" strokeWidth="2.4" />
-      <path
-        d="M11.5 20.5V11.5L20.5 20.5V11.5"
-        stroke="currentColor"
-        strokeWidth="2.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
+const BKASH_LOGO = '/assets/aistudio/images__1___3__e2d7830b.jpeg';
+const NAGAD_LOGO =
+  '/assets/aistudio/nagan-logo-mobile-banking-app-icon-transparent-background-free-png_b09158e0.png';
 
 export function DepositPage({
   user,
@@ -171,14 +149,14 @@ export function DepositPage({
     return (
       <div
         className={`min-h-screen pb-24 lg:pb-12 ${
-          isBkash ? 'bg-[#fdf2f7]' : 'bg-[#fff6f2]'
+          isBkash ? 'bg-[#fdf2f7]' : 'bg-[#fff5f0]'
         }`}
       >
         <section
           className={`px-4 sm:px-6 pt-4 pb-12 text-white ${
             isBkash
               ? 'bg-gradient-to-br from-[#e2136e] via-[#cc0d5e] to-[#a8074d]'
-              : 'bg-gradient-to-br from-[#f25c05] via-[#e24508] to-[#c92a0a]'
+              : 'bg-gradient-to-br from-[#f36522] via-[#e83c17] to-[#c9191f]'
           }`}
         >
           <div className="max-w-xl mx-auto">
@@ -197,14 +175,14 @@ export function DepositPage({
                   className={`w-5 h-5 rounded-full border-2 flex items-center justify-center text-[11px] font-extrabold ${
                     isBkash
                       ? 'border-[#e2136e] text-[#e2136e]'
-                      : 'border-[#f25c05] text-[#f25c05]'
+                      : 'border-[#e83c17] text-[#e83c17]'
                   }`}
                 >
                   G
                 </span>
                 <span
                   className={`text-[14px] font-extrabold tracking-tight ${
-                    isBkash ? 'text-[#e2136e]' : 'text-[#f25c05]'
+                    isBkash ? 'text-[#e2136e]' : 'text-[#e83c17]'
                   }`}
                 >
                   GoPay
@@ -240,15 +218,16 @@ export function DepositPage({
         <div className="max-w-xl mx-auto px-4 sm:px-6 -mt-6 space-y-4">
           <div className="bg-white rounded-2xl shadow-[0_6px_22px_rgba(15,23,42,0.08)] p-3.5 flex items-center justify-between gap-3 border border-white">
             <div
-              className={`w-11 h-11 rounded-xl flex items-center justify-center text-white shrink-0 ${
-                isBkash ? 'bg-[#e2136e]' : 'bg-[#f25c05]'
+              className={`w-11 h-11 rounded-xl flex items-center justify-center bg-white border p-1 shrink-0 overflow-hidden ${
+                isBkash ? 'border-[#e2136e]/25' : 'border-[#e83c17]/25'
               }`}
             >
-              {isBkash ? (
-                <BkashBirdIcon className="w-6 h-6" />
-              ) : (
-                <NagadIcon className="w-6 h-6" />
-              )}
+              <img
+                src={isBkash ? BKASH_LOGO : NAGAD_LOGO}
+                alt={methodLabel}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-contain rounded-lg"
+              />
             </div>
 
             <div className="flex-1 min-w-0">
@@ -257,7 +236,7 @@ export function DepositPage({
               </div>
               <div
                 className={`text-[15px] font-extrabold mt-0.5 ${
-                  isBkash ? 'text-[#e2136e]' : 'text-[#f25c05]'
+                  isBkash ? 'text-[#e2136e]' : 'text-[#e83c17]'
                 }`}
               >
                 {methodLabel}
@@ -265,15 +244,16 @@ export function DepositPage({
             </div>
 
             <div
-              className={`w-11 h-11 rounded-xl flex items-center justify-center text-white shrink-0 ${
-                isBkash ? 'bg-[#e2136e]' : 'bg-[#f25c05]'
+              className={`w-11 h-11 rounded-xl flex items-center justify-center bg-white border p-1 shrink-0 overflow-hidden ${
+                isBkash ? 'border-[#e2136e]/25' : 'border-[#e83c17]/25'
               }`}
             >
-              {isBkash ? (
-                <BkashBirdIcon className="w-6 h-6" />
-              ) : (
-                <NagadIcon className="w-6 h-6" />
-              )}
+              <img
+                src={isBkash ? BKASH_LOGO : NAGAD_LOGO}
+                alt={methodLabel}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-contain rounded-lg"
+              />
             </div>
           </div>
 
@@ -284,7 +264,7 @@ export function DepositPage({
               </span>
               <span
                 className={`text-[13px] font-bold shrink-0 ${
-                  isBkash ? 'text-[#e2136e]' : 'text-[#f25c05]'
+                  isBkash ? 'text-[#e2136e]' : 'text-[#e83c17]'
                 }`}
               >
                 {t.sendMoneyAction}
@@ -301,7 +281,7 @@ export function DepositPage({
                 className={`px-4 h-[38px] rounded-xl text-white font-bold text-[12.5px] flex items-center gap-1.5 shadow-sm active:scale-95 transition-transform cursor-pointer shrink-0 ${
                   isBkash
                     ? 'bg-[#d81067] hover:bg-[#c00d5b]'
-                    : 'bg-[#e64a05] hover:bg-[#cc3e04]'
+                    : 'bg-[#e83c17] hover:bg-[#c92a0f]'
                 }`}
               >
                 <Copy className="w-3.5 h-3.5" />
@@ -347,7 +327,9 @@ export function DepositPage({
                   setTrxError('');
                 }}
                 placeholder={isBkash ? t.trxPlaceholderBkash : t.trxPlaceholderNagad}
-                className="w-full h-[50px] px-4 rounded-xl bg-[#f5f6f8] border border-slate-200 text-[14.5px] font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#e2136e] uppercase"
+                className={`w-full h-[50px] px-4 rounded-xl bg-[#f5f6f8] border border-slate-200 text-[14.5px] font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none uppercase ${
+                  isBkash ? 'focus:border-[#e2136e]' : 'focus:border-[#e83c17]'
+                }`}
               />
               {trxError && (
                 <p className="text-[12px] font-medium text-rose-600 mt-1.5">
@@ -362,7 +344,7 @@ export function DepositPage({
               className={`w-full h-[50px] rounded-full text-white font-bold text-[15px] flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition-all cursor-pointer disabled:opacity-60 ${
                 isBkash
                   ? 'bg-gradient-to-r from-[#e2136e] to-[#c80c5c] shadow-[#e2136e]/30'
-                  : 'bg-gradient-to-r from-[#f25c05] to-[#d93814] shadow-[#f25c05]/30'
+                  : 'bg-gradient-to-r from-[#f36522] to-[#d41f1f] shadow-[#e83c17]/30'
               }`}
             >
               <ShieldCheck className="w-5 h-5" />
@@ -449,20 +431,27 @@ export function DepositPage({
             <button
               type="button"
               onClick={() => setMethod('BKASH')}
-              className={`w-full h-[52px] px-4 rounded-full flex items-center justify-between transition-all cursor-pointer ${
+              className={`w-full h-[54px] px-3.5 rounded-full flex items-center justify-between transition-all cursor-pointer ${
                 method === 'BKASH'
-                  ? 'border-[1.5px] border-[#0277bd] bg-white shadow-[0_2px_10px_rgba(2,119,189,0.08)]'
+                  ? 'border-[1.5px] border-[#e2136e] bg-[#fdf2f7]/50 shadow-[0_2px_10px_rgba(226,19,110,0.12)]'
                   : 'border border-slate-200 bg-white hover:border-slate-300'
               }`}
             >
-              <span className="w-5" />
+              <div className="w-8 h-8 rounded-full bg-white border border-slate-100 p-0.5 flex items-center justify-center overflow-hidden shrink-0">
+                <img
+                  src={BKASH_LOGO}
+                  alt="bKash"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-contain rounded-full"
+                />
+              </div>
               <span className="text-[14px] font-semibold text-slate-800">
                 {t.rechargeBkash}
               </span>
               <span
-                className={`w-[22px] h-[22px] rounded-full flex items-center justify-center ${
+                className={`w-[22px] h-[22px] rounded-full flex items-center justify-center shrink-0 ${
                   method === 'BKASH'
-                    ? 'border-[5px] border-[#0277bd] bg-white'
+                    ? 'border-[5px] border-[#e2136e] bg-white'
                     : 'border-[1.5px] border-slate-300 bg-white'
                 }`}
               />
@@ -471,20 +460,27 @@ export function DepositPage({
             <button
               type="button"
               onClick={() => setMethod('NAGAD')}
-              className={`w-full h-[52px] px-4 rounded-full flex items-center justify-between transition-all cursor-pointer ${
+              className={`w-full h-[54px] px-3.5 rounded-full flex items-center justify-between transition-all cursor-pointer ${
                 method === 'NAGAD'
-                  ? 'border-[1.5px] border-[#0277bd] bg-white shadow-[0_2px_10px_rgba(2,119,189,0.08)]'
+                  ? 'border-[1.5px] border-[#e83c17] bg-[#fff5f0]/60 shadow-[0_2px_10px_rgba(232,60,23,0.12)]'
                   : 'border border-slate-200 bg-white hover:border-slate-300'
               }`}
             >
-              <span className="w-5" />
+              <div className="w-8 h-8 rounded-full bg-white border border-slate-100 p-0.5 flex items-center justify-center overflow-hidden shrink-0">
+                <img
+                  src={NAGAD_LOGO}
+                  alt="Nagad"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-contain rounded-full"
+                />
+              </div>
               <span className="text-[14px] font-semibold text-slate-800">
                 {t.rechargeNagad}
               </span>
               <span
-                className={`w-[22px] h-[22px] rounded-full flex items-center justify-center ${
+                className={`w-[22px] h-[22px] rounded-full flex items-center justify-center shrink-0 ${
                   method === 'NAGAD'
-                    ? 'border-[5px] border-[#0277bd] bg-white'
+                    ? 'border-[5px] border-[#e83c17] bg-white'
                     : 'border-[1.5px] border-slate-300 bg-white'
                 }`}
               />
