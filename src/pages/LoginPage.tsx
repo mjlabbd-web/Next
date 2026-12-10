@@ -71,7 +71,7 @@ export function LoginPage({
   return (
     <div className="min-h-screen bg-[#f8fafc] flex flex-col">
       {/* Dark Hero Top Section matching Login Page Design */}
-      <div className="bg-[#050709] text-white pt-14 pb-24 px-6 flex flex-col items-center justify-center relative">
+      <div className="bg-[#050709] text-white pt-12 pb-20 px-6 flex flex-col items-center justify-center relative z-0">
         <div className="w-[74px] h-[74px] rounded-full bg-[#06181c] border border-[#134249] shadow-[0_0_24px_rgba(20,212,123,0.16)] flex items-center justify-center mb-4">
           <NexasLogo className="w-11 h-11" />
         </div>
@@ -84,7 +84,7 @@ export function LoginPage({
       </div>
 
       {/* Overlapping White Form Card */}
-      <div className="flex-1 px-5 -mt-12 pb-10 flex justify-center items-start">
+      <div className="flex-1 px-5 -mt-10 pb-10 flex justify-center items-start relative z-10">
         <div className="w-full max-w-[420px] bg-white rounded-[26px] shadow-[0_12px_40px_rgba(15,23,42,0.1)] p-6 sm:p-8 border border-slate-100">
           <h2 className="text-[22px] font-bold text-[#0f172a] tracking-tight">
             {isSignup ? t.createAccount : t.welcomeBack}
