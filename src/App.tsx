@@ -53,7 +53,6 @@ import {
   WithdrawView,
 } from './pages/SecondaryViews';
 
-const LOGOUT_FLAG_KEY = 'nextearn_logged_out';
 const LANG_KEY = 'nextearn_lang';
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -92,6 +91,16 @@ function loadSavedLang(): Language {
   return 'en';
 }
 
+async function parseJsonSafe(res: Response): Promise<Record<string, unknown>> {
+  const text = await res.text();
+  if (!text) return {};
+  try {
+    return JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    return { error: `Unexpected server response (${res.status}).` };
+  }
+}
+
 export default function App() {
   const isAdminRoute =
     typeof window !== 'undefined' &&
@@ -120,7 +129,7 @@ function UserApp() {
     settings: DEFAULT_SETTINGS,
     liveActivity: [],
   });
-  const [activePage, setActivePage] = useState<AppPage>('home');
+  const [activePage, setActivePage] = useState<AppPage>('login');
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [noticesModalOpen, setNoticesModalOpen] = useState(false);
@@ -172,30 +181,25 @@ function UserApp() {
     []
   );
 
-  // Initial session bootstrap
+  // Check existing HttpOnly cookie session on initial load (no demo auto-login)
   useEffect(() => {
     let cancelled = false;
-    const init = async () => {
-      let loggedOut = false;
+    const checkSession = async () => {
       try {
-        loggedOut = localStorage.getItem(LOGOUT_FLAG_KEY) === 'true';
-      } catch {
-        // ignore
-      }
-
-      try {
-        const res = await fetch('/api/auth/bootstrap', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ allowDemoBootstrap: !loggedOut }),
+        const res = await fetch('/api/auth/session', {
+          method: 'GET',
+          credentials: 'include',
         });
 
         if (cancelled) return;
 
         if (res.ok) {
-          const data = await res.json();
+          const data = await parseJsonSafe(res);
           if (data.state && data.token) {
-            applyServerState(data.state, data.token);
+            applyServerState(
+              data.state as Parameters<typeof applyServerState>[0],
+              String(data.token)
+            );
             setActivePage('home');
             return;
           }
@@ -214,7 +218,7 @@ function UserApp() {
       }
     };
 
-    void init();
+    void checkSession();
     return () => {
       cancelled = true;
     };
@@ -302,7 +306,6 @@ function UserApp() {
     phone: string;
     countryCode: string;
     password: string;
-    name?: string;
     isSignup: boolean;
     inviteCode?: string;
   }) => {
@@ -312,77 +315,52 @@ function UserApp() {
       const endpoint = payload.isSignup ? '/api/auth/register' : '/api/auth/login';
       const res = await fetch(endpoint, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) {
-        setAuthError(data.error || 'Authentication failed.');
+        setAuthError(String(data.error || 'Authentication failed.'));
         return;
       }
 
-      try {
-        localStorage.removeItem(LOGOUT_FLAG_KEY);
-      } catch {
-        // ignore
+      if (!data.state || !data.token) {
+        setAuthError('Invalid response from server. Please try again.');
+        return;
       }
 
       if (payload.isSignup) {
         handleChangeLanguage('en');
       }
 
-      applyServerState(data.state, data.token);
+      const nextState = data.state as Parameters<typeof applyServerState>[0];
+      applyServerState(nextState, String(data.token));
       setActivePage('home');
       showToast(
         payload.isSignup
-          ? `Registration successful! ৳${data.state.settings.regBonus} bonus credited.`
+          ? `Registration successful! ৳${nextState.settings.regBonus} bonus credited.`
           : lang === 'bn'
           ? `${t.brandName}-এ স্বাগতম!`
           : `Welcome back to ${t.brandName}!`
       );
-    } catch {
-      setAuthError('Unable to reach server.');
-    } finally {
-      setAuthLoading(false);
-    }
-  };
-
-  const handleDemoLogin = async () => {
-    setAuthError('');
-    setAuthLoading(true);
-    try {
-      const res = await fetch('/api/auth/demo', { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) {
-        setAuthError(data.error || 'Demo login unavailable.');
-        return;
-      }
-      try {
-        localStorage.removeItem(LOGOUT_FLAG_KEY);
-      } catch {
-        // ignore
-      }
-      applyServerState(data.state, data.token);
-      setActivePage('home');
-    } catch {
-      setAuthError('Unable to reach server.');
+    } catch (err) {
+      setAuthError(
+        err instanceof Error && err.message
+          ? `Connection error: ${err.message}`
+          : 'Unable to reach server. Please refresh and try again.'
+      );
     } finally {
       setAuthLoading(false);
     }
   };
 
   const handleLogout = async () => {
-    if (token) {
-      await fetch('/api/auth/logout', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-      }).catch(() => {});
-    }
-    try {
-      localStorage.setItem(LOGOUT_FLAG_KEY, 'true');
-    } catch {
-      // ignore
-    }
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'include',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    }).catch(() => {});
     setToken('');
     setState((prev) => ({ ...prev, isAuthenticated: false }));
     setActivePage('login');
@@ -396,17 +374,20 @@ function UserApp() {
     try {
       const res = await fetch('/api/user/deposit', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ amount, method, trxId }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) {
-        return { ok: false, message: data.error || 'Deposit failed.' };
+        return { ok: false, message: String(data.error || 'Deposit failed.') };
       }
-      if (data.state) applyServerState(data.state);
+      if (data.state) {
+        applyServerState(data.state as Parameters<typeof applyServerState>[0]);
+      }
       return { ok: true };
     } catch {
       return { ok: false, message: 'Network error.' };
@@ -419,17 +400,20 @@ function UserApp() {
     try {
       const res = await fetch('/api/user/plans/buy', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ planId: plan.id }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) {
-        return { ok: false, message: data.error || 'Unable to buy plan.' };
+        return { ok: false, message: String(data.error || 'Unable to buy plan.') };
       }
-      if (data.state) applyServerState(data.state);
+      if (data.state) {
+        applyServerState(data.state as Parameters<typeof applyServerState>[0]);
+      }
       showToast(
         lang === 'bn'
           ? `${plan.title} সফলভাবে সক্রিয় হয়েছে!`
@@ -448,19 +432,22 @@ function UserApp() {
     try {
       const res = await fetch('/api/user/plans/claim', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ activePlanId: planInstanceId }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) {
-        showToast(data.error || 'Claim failed.');
+        showToast(String(data.error || 'Claim failed.'));
         return;
       }
-      if (data.state) applyServerState(data.state);
-      const amt = data.record?.amount ?? 0;
+      if (data.state) {
+        applyServerState(data.state as Parameters<typeof applyServerState>[0]);
+      }
+      const amt = (data.record as { amount?: number } | undefined)?.amount ?? 0;
       showToast(
         lang === 'bn'
           ? `+৳${amt} দৈনিক মুনাফা যুক্ত হয়েছে!`
@@ -479,17 +466,20 @@ function UserApp() {
     try {
       const res = await fetch('/api/user/withdraw', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ amount, method, accountNumber }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) {
-        return { ok: false, message: data.error || 'Withdraw failed.' };
+        return { ok: false, message: String(data.error || 'Withdraw failed.') };
       }
-      if (data.state) applyServerState(data.state);
+      if (data.state) {
+        applyServerState(data.state as Parameters<typeof applyServerState>[0]);
+      }
       showToast(
         lang === 'bn'
           ? `BDT ${amount.toFixed(2)} উত্তোলনের অনুরোধ জমা হয়েছে!`
@@ -513,15 +503,16 @@ function UserApp() {
     try {
       const res = await fetch('/api/user/wallets', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify(wallet),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (res.ok && data.state) {
-        applyServerState(data.state);
+        applyServerState(data.state as Parameters<typeof applyServerState>[0]);
         showToast(
           lang === 'bn'
             ? `${wallet.provider} অ্যাকাউন্ট যুক্ত হয়েছে!`
@@ -537,11 +528,12 @@ function UserApp() {
     try {
       const res = await fetch(`/api/user/wallets/${id}`, {
         method: 'DELETE',
+        credentials: 'include',
         headers: { Authorization: `Bearer ${token}` },
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (res.ok && data.state) {
-        applyServerState(data.state);
+        applyServerState(data.state as Parameters<typeof applyServerState>[0]);
         showToast(lang === 'bn' ? 'অ্যাকাউন্ট সরানো হয়েছে।' : 'Account removed.');
       }
     } catch {
@@ -553,15 +545,19 @@ function UserApp() {
     try {
       const res = await fetch('/api/user/messages', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ message: text }),
       });
-      const data = await res.json();
-      if (res.ok && data.messages) {
-        setState((prev) => ({ ...prev, messages: data.messages }));
+      const data = await parseJsonSafe(res);
+      if (res.ok && Array.isArray(data.messages)) {
+        setState((prev) => ({
+          ...prev,
+          messages: data.messages as CommunityMessage[],
+        }));
       }
     } catch {
       showToast('Network error.');
@@ -591,7 +587,6 @@ function UserApp() {
         externalError={authError}
         loading={authLoading}
         onLogin={handleLogin}
-        onDemoLogin={handleDemoLogin}
       />
     );
   }

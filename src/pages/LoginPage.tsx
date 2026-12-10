@@ -1,5 +1,13 @@
-import React, { useState } from 'react';
-import { ChevronDown, Eye, EyeOff, Lock, Smartphone, UserCheck } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  ChevronDown,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Lock,
+  RefreshCw,
+  Smartphone,
+} from 'lucide-react';
 import { Language } from '../types';
 import { getCopy } from '../i18n';
 import { NexasLogo } from '../components/BrandLogo';
@@ -12,11 +20,13 @@ interface LoginPageProps {
     phone: string;
     countryCode: string;
     password: string;
-    name?: string;
     isSignup: boolean;
     inviteCode?: string;
   }) => Promise<void> | void;
-  onDemoLogin?: () => Promise<void> | void;
+}
+
+function generateOtpCode(): string {
+  return String(Math.floor(1000 + Math.random() * 9000));
 }
 
 export function LoginPage({
@@ -24,17 +34,37 @@ export function LoginPage({
   externalError,
   loading = false,
   onLogin,
-  onDemoLogin,
 }: LoginPageProps) {
   const t = getCopy(lang);
   const [isSignup, setIsSignup] = useState(false);
   const [countryCode, setCountryCode] = useState('+880');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
-  const [name, setName] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [inviteCode, setInviteCode] = useState('');
+  const [otpCode, setOtpCode] = useState<string>(() => generateOtpCode());
+  const [otpInput, setOtpInput] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const code = params.get('inviteCode');
+      if (code) {
+        setInviteCode(code);
+        setIsSignup(true);
+      }
+    } catch {
+      // ignore URL parsing errors
+    }
+  }, []);
+
+  const refreshOtp = () => {
+    setOtpCode(generateOtpCode());
+    setOtpInput('');
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -55,12 +85,23 @@ export function LoginPage({
       );
       return;
     }
+
+    if (isSignup) {
+      if (password !== confirmPassword) {
+        setError(t.passwordMismatch);
+        return;
+      }
+      if (otpInput.trim() !== otpCode) {
+        setError(t.otpMismatch);
+        return;
+      }
+    }
+
     setError('');
     void onLogin({
       phone: cleaned,
       countryCode,
       password,
-      name: isSignup && name.trim() ? name.trim() : undefined,
       isSignup,
       inviteCode: inviteCode.trim() || undefined,
     });
@@ -70,7 +111,7 @@ export function LoginPage({
 
   return (
     <div className="min-h-screen bg-[#f8fafc] flex flex-col">
-      {/* Dark Hero Top Section matching Login Page Design */}
+      {/* Dark Hero Top Section */}
       <div className="bg-[#050709] text-white pt-12 pb-20 px-6 flex flex-col items-center justify-center relative z-0">
         <div className="w-[74px] h-[74px] rounded-full bg-[#06181c] border border-[#134249] shadow-[0_0_24px_rgba(20,212,123,0.16)] flex items-center justify-center mb-4">
           <NexasLogo className="w-11 h-11" />
@@ -94,20 +135,7 @@ export function LoginPage({
           </p>
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            {isSignup && (
-              <div className="bg-[#f4f6f8] border border-slate-200/80 rounded-xl flex items-center px-3.5 h-[52px] focus-within:border-emerald-500 transition-colors">
-                <UserCheck className="w-[18px] h-[18px] text-[#10b981] shrink-0 mr-3" />
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder={t.fullName}
-                  className="w-full bg-transparent text-[14px] text-slate-900 placeholder:text-slate-400 focus:outline-none"
-                />
-              </div>
-            )}
-
-            {/* Phone Number Input with Country Code */}
+            {/* Mobile Number Input with Country Code */}
             <div className="bg-[#f4f6f8] border border-slate-200/80 rounded-xl flex items-center h-[52px] overflow-hidden focus-within:border-emerald-500 transition-colors">
               <div className="flex items-center gap-1.5 pl-3.5 pr-2.5 h-full border-r border-slate-200 shrink-0 relative">
                 <Smartphone className="w-[18px] h-[18px] text-[#10b981] shrink-0" />
@@ -157,6 +185,35 @@ export function LoginPage({
               </button>
             </div>
 
+            {/* Confirm Password (Registration only) */}
+            {isSignup && (
+              <div className="bg-[#f4f6f8] border border-slate-200/80 rounded-xl flex items-center px-3.5 h-[52px] focus-within:border-emerald-500 transition-colors">
+                <Lock className="w-[18px] h-[18px] text-[#10b981] shrink-0 mr-3" />
+                <input
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder={t.confirmPassword}
+                  className="w-full bg-transparent text-[14px] text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPassword((prev) => !prev)}
+                  aria-label={
+                    showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'
+                  }
+                  className="p-2 -mr-1.5 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  {showConfirmPassword ? (
+                    <Eye className="w-[18px] h-[18px]" />
+                  ) : (
+                    <EyeOff className="w-[18px] h-[18px]" />
+                  )}
+                </button>
+              </div>
+            )}
+
+            {/* Invite Code (Optional, Registration only) */}
             {isSignup && (
               <div className="bg-[#f4f6f8] border border-slate-200/80 rounded-xl flex items-center px-3.5 h-[52px] focus-within:border-emerald-500 transition-colors">
                 <span className="text-[12px] font-semibold text-emerald-600 mr-2.5 shrink-0">
@@ -172,6 +229,38 @@ export function LoginPage({
               </div>
             )}
 
+            {/* On-Screen OTP System (Registration only, bottom field) */}
+            {isSignup && (
+              <div className="bg-[#f4f6f8] border border-slate-200/80 rounded-xl flex items-center pl-3.5 pr-2 h-[54px] gap-2 focus-within:border-emerald-500 transition-colors">
+                <KeyRound className="w-[18px] h-[18px] text-[#10b981] shrink-0" />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={otpInput}
+                  onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, ''))}
+                  placeholder={t.otpPlaceholder}
+                  className="flex-1 min-w-0 bg-transparent text-[14px] font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none tabular-nums"
+                />
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span
+                    aria-label="Verification OTP code"
+                    className="px-3 py-1.5 rounded-lg bg-[#041013] text-[#15df82] font-mono-code text-[14px] font-extrabold tracking-[0.18em] select-none shadow-xs"
+                  >
+                    {otpCode}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={refreshOtp}
+                    aria-label="Refresh OTP"
+                    className="w-8 h-8 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-600 flex items-center justify-center cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+
             {displayError && (
               <p className="text-[12px] font-medium text-rose-600 px-1">
                 {displayError}
@@ -183,30 +272,21 @@ export function LoginPage({
               disabled={loading}
               className="w-full h-[50px] bg-[#050709] hover:bg-slate-900 active:scale-[0.99] text-white font-bold text-[14px] tracking-wider rounded-xl transition-all shadow-md cursor-pointer mt-2 disabled:opacity-60"
             >
-              {isSignup ? t.signupBtn : t.loginBtn}
+              {loading ? '...' : isSignup ? t.signupBtn : t.loginBtn}
             </button>
           </form>
-
-          {!isSignup && onDemoLogin && (
-            <button
-              type="button"
-              onClick={() => void onDemoLogin()}
-              disabled={loading}
-              className="w-full mt-3 h-[44px] rounded-xl border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-50 text-[#067b48] text-[13px] font-bold transition-colors cursor-pointer disabled:opacity-60"
-            >
-              {lang === 'bn'
-                ? 'ডেমো অ্যাকাউন্ট দিয়ে প্রবেশ করুন (NE74259)'
-                : 'Continue as Demo Member (NE74259)'}
-            </button>
-          )}
 
           <div className="mt-6 text-center text-[13px] text-slate-500">
             {isSignup ? `${t.alreadyAccount} ` : `${t.newUser} `}
             <button
               type="button"
               onClick={() => {
-                setIsSignup((prev) => !prev);
+                const nextMode = !isSignup;
+                setIsSignup(nextMode);
                 setError('');
+                if (nextMode) {
+                  refreshOtp();
+                }
               }}
               className="font-bold text-[#050709] hover:underline cursor-pointer"
             >

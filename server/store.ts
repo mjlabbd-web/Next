@@ -245,50 +245,13 @@ class NextearnStore {
   }
 
   private createSeedDb(): LocalDatabase {
-    const demoUid = 'NE74259';
-    const demoUser: StoredUser = {
-      id: demoUid,
-      name: 'Nayem Hasan',
-      phone: '1784521144',
-      maskedPhone: '178****144',
-      countryCode: '+880',
-      passwordHash: hashSecret(crypto.randomBytes(24).toString('hex')),
-      avatar: DEFAULT_AVATAR,
-      verified: true,
-      isBanned: false,
-      status: 'Active',
-      mainBalance: DEFAULT_SETTINGS.regBonus,
-      profitBalance: 0,
-      bonusBalance: 0,
-      investedBalance: 0,
-      rechargeBalance: 0,
-      inviteCode: '239536979',
-      referredByUid: null,
-      invitesCount: 1,
-      teamEarned: 0,
-      teamEarnedToday: 0,
-    };
-
-    const seedTx: TransactionRecord = {
-      id: 'TXN-90142',
-      userUid: demoUid,
-      userPhone: demoUser.maskedPhone,
-      type: 'bonus',
-      title: 'Registration Bonus',
-      method: 'System Credit',
-      amount: DEFAULT_SETTINGS.regBonus,
-      status: 'Completed',
-      timestamp: 'Today, 12:15 PM',
-      isCredit: true,
-    };
-
     return {
       settings: { ...DEFAULT_SETTINGS },
       adminPasscodeHash: null,
-      users: [demoUser],
+      users: [],
       plans: DEFAULT_PLANS.map((p) => ({ ...p })),
       activePlans: [],
-      transactions: [seedTx],
+      transactions: [],
       wallets: [],
       notices: DEFAULT_NOTICES.map((n) => ({ ...n })),
       messages: DEFAULT_MESSAGES.map((m) => ({ ...m })),
@@ -353,35 +316,6 @@ class NextearnStore {
           min_withdraw: DEFAULT_SETTINGS.minWithdraw,
           reg_bonus: DEFAULT_SETTINGS.regBonus,
           latest_notice: DEFAULT_SETTINGS.latestNotice,
-        });
-      }
-
-      // Ensure demo user exists if table is empty
-      const { count: userCount } = await sb
-        .from('nextearn_users')
-        .select('uid', { count: 'exact', head: true });
-
-      if ((userCount ?? 0) === 0) {
-        await sb.from('nextearn_users').insert({
-          uid: 'NE74259',
-          name: 'Nayem Hasan',
-          phone: '1784521144',
-          masked_phone: '178****144',
-          country_code: '+880',
-          password_hash: hashSecret(crypto.randomBytes(24).toString('hex')),
-          avatar: DEFAULT_AVATAR,
-          verified: true,
-          is_banned: false,
-          main_balance: DEFAULT_SETTINGS.regBonus,
-          profit_balance: 0,
-          bonus_balance: 0,
-          invested_balance: 0,
-          recharge_balance: 0,
-          invite_code: '239536979',
-          referred_by_uid: null,
-          invites_count: 1,
-          team_earned: 0,
-          team_earned_today: 0,
         });
       }
 
@@ -873,15 +807,27 @@ class NextearnStore {
 
   private async getStoredUserByPhone(phone: string): Promise<StoredUser | null> {
     const clean = phone.replace(/\D/g, '');
+    const stripped = clean.replace(/^0+/, '');
     if (this.isSupabaseEnabled()) {
-      const { data } = await this.getSupabase()
+      const candidates = Array.from(
+        new Set([clean, stripped, stripped ? `0${stripped}` : ''].filter(Boolean))
+      );
+      const { data, error } = await this.getSupabase()
         .from('nextearn_users')
         .select('*')
-        .eq('phone', clean)
+        .in('phone', candidates)
+        .limit(1)
         .maybeSingle();
+      if (error) {
+        console.error('[Nextearn] getStoredUserByPhone error:', error.message);
+      }
       return data ? this.mapUserRow(data) : null;
     }
-    return this.localDb.users.find((u) => u.phone === clean) ?? null;
+    return (
+      this.localDb.users.find(
+        (u) => u.phone === clean || u.phone.replace(/^0+/, '') === stripped
+      ) ?? null
+    );
   }
 
   private async getStoredUserByInviteCode(code: string): Promise<StoredUser | null> {
@@ -927,7 +873,7 @@ class NextearnStore {
 
     const newUser: StoredUser = {
       id: uid,
-      name: payload.name?.trim() || 'New Member',
+      name: payload.name?.trim() || `Member ${cleanPhone.slice(-4)}`,
       phone: cleanPhone,
       maskedPhone: maskPhone(cleanPhone),
       countryCode: payload.countryCode || '+880',
@@ -1037,21 +983,6 @@ class NextearnStore {
     }
     if (!verifySecret(password, user.passwordHash)) {
       return { ok: false, error: 'Invalid phone number or password.' };
-    }
-    return { ok: true, user: toPublicUser(user) };
-  }
-
-  public async getDemoUser(): Promise<{ ok: true; user: UserAccount } | { ok: false; error: string; banned?: boolean }> {
-    const user = await this.getStoredUserByUid('NE74259');
-    if (!user) {
-      return { ok: false, error: 'Demo account unavailable.' };
-    }
-    if (user.isBanned) {
-      return {
-        ok: false,
-        banned: true,
-        error: 'Your account has been suspended by administration.',
-      };
     }
     return { ok: true, user: toPublicUser(user) };
   }
