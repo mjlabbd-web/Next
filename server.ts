@@ -250,7 +250,14 @@ async function startServer() {
         store.getMessages(),
         store.getRecentLiveActivity(),
       ]);
-      res.json({ settings, plans, notices, messages, liveActivity });
+      res.json({
+        settings,
+        plans,
+        notices,
+        messages,
+        liveActivity,
+        realtime: store.getRealtimePublicConfig(),
+      });
     })
   );
 

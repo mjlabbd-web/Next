@@ -1,0 +1,1791 @@
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import type {
+  ActivePlan,
+  AdminStats,
+  AppSettings,
+  BankWallet,
+  CommunityMessage,
+  InvestmentPlan,
+  LiveActivityEntry,
+  NoticeItem,
+  TransactionRecord,
+  UserAccount,
+} from '../src/types';
+import {
+  constantTimeEqualStrings,
+  hashSecretWeb,
+  randomHex,
+  verifyPbkdf2Secret,
+} from './webCrypto';
+
+export interface WorkerSupabaseEnv {
+  SUPABASE_URL?: string;
+  SUPABASE_ANON_KEY?: string;
+  SUPABASE_SERVICE_ROLE_KEY?: string;
+  ADMIN_PASSCODE?: string;
+}
+
+interface StoredUser extends UserAccount {
+  passwordHash: string;
+  isBanned: boolean;
+}
+
+interface SessionRecord {
+  token: string;
+  role: 'user' | 'admin';
+  userUid?: string;
+  createdAt: string;
+}
+
+const SESSION_COOKIE_NAME = 'nextearn_session';
+const COMMISSION_RATES = {
+  level1: 0.21,
+  level2: 0.03,
+  level3: 0.01,
+};
+
+const DEFAULT_AVATAR = '/src/assets/images/user_profile_avatar_1796905141539.jpg';
+
+const DEFAULT_SETTINGS: AppSettings = {
+  bkashNumber: '01789-083100',
+  nagadNumber: '01852-994310',
+  telegramUrl: 'https://t.me/NextearnOfficial',
+  supportUrl: 'https://t.me/NextearnSupport',
+  supportHandle: '@NextearnSupport',
+  minDeposit: 600,
+  minWithdraw: 160,
+  regBonus: 60,
+  latestNotice: 'Welcome to Nextearn! Invest smartly and get daily profit.',
+};
+
+const DEFAULT_PLANS: InvestmentPlan[] = [
+  {
+    id: 'santander-a',
+    title: 'Santander A',
+    subtitleBn: 'দৈনিক আয় দৈনিক উত্তোলন',
+    image: '/src/assets/images/plan_bank_atm_1796905141591.jpg',
+    price: 500,
+    dailyIncome: 120,
+    cycleDays: 120,
+    totalIncome: 14400,
+    maxLimit: 20,
+    purchasedCount: 0,
+    isActive: true,
+  },
+  {
+    id: 'santander-b',
+    title: 'Santander B',
+    subtitleBn: 'দৈনিক আয় দৈনিক উত্তোলন',
+    image: '/src/assets/images/plan_bank_building_1796905141906.jpg',
+    price: 1950,
+    dailyIncome: 540,
+    cycleDays: 130,
+    totalIncome: 70200,
+    maxLimit: 20,
+    purchasedCount: 0,
+    isActive: true,
+  },
+  {
+    id: 'santander-c',
+    title: 'Santander C',
+    subtitleBn: 'দৈনিক আয় দৈনিক উত্তোলন',
+    image: '/src/assets/images/plan_financial_tower_1796905141666.jpg',
+    price: 5200,
+    dailyIncome: 1560,
+    cycleDays: 140,
+    totalIncome: 218400,
+    maxLimit: 20,
+    purchasedCount: 0,
+    isActive: true,
+  },
+  {
+    id: 'santander-d',
+    title: 'Santander D',
+    subtitleBn: 'দৈনিক আয় দৈনিক উত্তোলন',
+    image: '/src/assets/images/plan_bank_atm_1796905141591.jpg',
+    price: 12500,
+    dailyIncome: 3900,
+    cycleDays: 150,
+    totalIncome: 585000,
+    maxLimit: 20,
+    purchasedCount: 0,
+    isActive: true,
+  },
+];
+
+function maskPhone(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length >= 6) {
+    return `${digits.slice(0, 3)}****${digits.slice(-3)}`;
+  }
+  return digits;
+}
+
+function toPublicUser(u: StoredUser): UserAccount {
+  const { passwordHash: _pw, ...rest } = u;
+  return {
+    ...rest,
+    status: u.isBanned ? 'Banned' : 'Active',
+  };
+}
+
+function formatNowLabel(): string {
+  return new Date().toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function parseCookies(headerValue: string | null): Record<string, string> {
+  const header = headerValue || '';
+  const out: Record<string, string> = {};
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) {
+      try {
+        out[k] = decodeURIComponent(v);
+      } catch {
+        out[k] = v;
+      }
+    }
+  }
+  return out;
+}
+
+function extractToken(request: Request): string {
+  const header = request.headers.get('authorization') || '';
+  if (header.startsWith('Bearer ')) {
+    return header.slice(7).trim();
+  }
+  const cookies = parseCookies(request.headers.get('cookie'));
+  return cookies[SESSION_COOKIE_NAME] || '';
+}
+
+function extractBearerOnly(request: Request): string {
+  const header = request.headers.get('authorization') || '';
+  return header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+}
+
+function isHttpsRequest(request: Request): boolean {
+  const proto = request.headers.get('x-forwarded-proto') || '';
+  if (proto.includes('https')) return true;
+  return request.url.startsWith('https://');
+}
+
+function buildSetCookieHeader(request: Request, token: string): string {
+  const https = isHttpsRequest(request);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'HttpOnly',
+    'Path=/',
+    'Max-Age=604800',
+  ];
+  if (https) {
+    parts.push('SameSite=None', 'Secure');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  return parts.join('; ');
+}
+
+function buildClearCookieHeader(request: Request): string {
+  const https = isHttpsRequest(request);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'HttpOnly',
+    'Path=/',
+    'Max-Age=0',
+  ];
+  if (https) {
+    parts.push('SameSite=None', 'Secure');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  return parts.join('; ');
+}
+
+function jsonResponse(
+  body: unknown,
+  status = 200,
+  extraHeaders?: Record<string, string>
+): Response {
+  const headers = new Headers({
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  if (extraHeaders) {
+    for (const [k, v] of Object.entries(extraHeaders)) {
+      headers.set(k, v);
+    }
+  }
+  return new Response(JSON.stringify(body), { status, headers });
+}
+
+async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
+  try {
+    const text = await request.text();
+    if (!text) return {};
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+async function verifyStoredSecret(secret: string, storedHash: string): Promise<boolean> {
+  if (storedHash.startsWith('pbkdf2:')) {
+    return verifyPbkdf2Secret(secret, storedHash);
+  }
+  // Support verifying legacy Node scrypt hashes if nodejs_compat provides node:crypto
+  const parts = storedHash.split(':');
+  if (parts.length === 2) {
+    try {
+      const nodeCrypto = await import('node:crypto');
+      const [salt, keyHex] = parts;
+      const derived = nodeCrypto.scryptSync(secret, salt, 64);
+      const keyBuf = Buffer.from(keyHex, 'hex');
+      if (derived.length !== keyBuf.length) return false;
+      return nodeCrypto.timingSafeEqual(derived, keyBuf);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+class WorkerSupabaseStore {
+  private sb: SupabaseClient;
+  private env: WorkerSupabaseEnv;
+
+  constructor(env: WorkerSupabaseEnv) {
+    this.env = env;
+    this.sb = createClient(
+      env.SUPABASE_URL!.trim(),
+      env.SUPABASE_SERVICE_ROLE_KEY!.trim(),
+      {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false,
+        },
+      }
+    );
+  }
+
+  private mapSettingsRow(row: Record<string, unknown> | null): AppSettings {
+    if (!row) return { ...DEFAULT_SETTINGS };
+    return {
+      bkashNumber: String(row.bkash_number ?? DEFAULT_SETTINGS.bkashNumber),
+      nagadNumber: String(row.nagad_number ?? DEFAULT_SETTINGS.nagadNumber),
+      telegramUrl: String(row.telegram_url ?? DEFAULT_SETTINGS.telegramUrl),
+      supportUrl: String(row.support_url ?? DEFAULT_SETTINGS.supportUrl),
+      supportHandle: String(row.support_handle ?? DEFAULT_SETTINGS.supportHandle),
+      minDeposit: Number(row.min_deposit ?? DEFAULT_SETTINGS.minDeposit),
+      minWithdraw: Number(row.min_withdraw ?? DEFAULT_SETTINGS.minWithdraw),
+      regBonus: Number(row.reg_bonus ?? DEFAULT_SETTINGS.regBonus),
+      latestNotice: String(row.latest_notice ?? DEFAULT_SETTINGS.latestNotice),
+    };
+  }
+
+  private mapUserRow(row: Record<string, unknown>): StoredUser {
+    const isBanned = Boolean(row.is_banned);
+    return {
+      id: String(row.uid),
+      name: String(row.name),
+      phone: String(row.phone),
+      maskedPhone: String(row.masked_phone),
+      countryCode: String(row.country_code || '+880'),
+      passwordHash: String(row.password_hash),
+      avatar: String(row.avatar || DEFAULT_AVATAR),
+      verified: Boolean(row.verified ?? true),
+      isBanned,
+      status: isBanned ? 'Banned' : 'Active',
+      mainBalance: Number(row.main_balance ?? 0),
+      profitBalance: Number(row.profit_balance ?? 0),
+      bonusBalance: Number(row.bonus_balance ?? 0),
+      investedBalance: Number(row.invested_balance ?? 0),
+      rechargeBalance: Number(row.recharge_balance ?? 0),
+      inviteCode: String(row.invite_code),
+      referredByUid: (row.referred_by_uid as string | null) ?? null,
+      invitesCount: Number(row.invites_count ?? 0),
+      teamEarned: Number(row.team_earned ?? 0),
+      teamEarnedToday: Number(row.team_earned_today ?? 0),
+    };
+  }
+
+  private mapPlanRow(row: Record<string, unknown>): InvestmentPlan {
+    return {
+      id: String(row.id),
+      title: String(row.title),
+      subtitleBn: String(row.subtitle_bn || 'দৈনিক আয় দৈনিক উত্তোলন'),
+      image: String(row.image || DEFAULT_PLANS[0].image),
+      price: Number(row.price),
+      dailyIncome: Number(row.daily_income),
+      cycleDays: Number(row.cycle_days),
+      totalIncome: Number(row.total_income),
+      maxLimit: Number(row.max_limit ?? 20),
+      purchasedCount: Number(row.purchased_count ?? 0),
+      isActive: Boolean(row.is_active ?? true),
+    };
+  }
+
+  private mapActivePlanRow(row: Record<string, unknown>): ActivePlan {
+    return {
+      id: String(row.id),
+      userUid: String(row.user_uid),
+      planId: String(row.plan_id),
+      title: String(row.title),
+      image: String(row.image),
+      price: Number(row.price),
+      dailyIncome: Number(row.daily_income),
+      cycleDays: Number(row.cycle_days),
+      daysCompleted: Number(row.days_completed ?? 0),
+      totalEarned: Number(row.total_earned ?? 0),
+      purchasedAt: String(row.purchased_at),
+      lastClaimedAt: (row.last_claimed_at as string | null) ?? null,
+    };
+  }
+
+  private mapTxRow(row: Record<string, unknown>): TransactionRecord {
+    return {
+      id: String(row.id),
+      userUid: String(row.user_uid),
+      userPhone: row.user_phone ? String(row.user_phone) : undefined,
+      type: row.type as TransactionRecord['type'],
+      title: String(row.title),
+      method: row.method ? String(row.method) : undefined,
+      trxId: row.trx_id ? String(row.trx_id) : undefined,
+      accountNumber: row.account_number ? String(row.account_number) : undefined,
+      amount: Number(row.amount),
+      status: row.status as TransactionRecord['status'],
+      timestamp: String(row.timestamp_label),
+      isCredit: Boolean(row.is_credit),
+    };
+  }
+
+  public async createSession(role: 'user' | 'admin', userUid?: string): Promise<string> {
+    const token = randomHex(32);
+    const createdAt = new Date().toISOString();
+    const { error } = await this.sb.from('nextearn_sessions').insert({
+      token,
+      role,
+      user_uid: userUid ?? null,
+      created_at: createdAt,
+    });
+    if (error) {
+      throw new Error(`Session error: ${error.message}`);
+    }
+    return token;
+  }
+
+  public async getSession(token: string): Promise<SessionRecord | null> {
+    if (!token) return null;
+    const { data } = await this.sb
+      .from('nextearn_sessions')
+      .select('*')
+      .eq('token', token)
+      .maybeSingle();
+    if (!data) return null;
+    return {
+      token: String(data.token),
+      role: data.role as 'user' | 'admin',
+      userUid: data.user_uid ? String(data.user_uid) : undefined,
+      createdAt: String(data.created_at),
+    };
+  }
+
+  public async deleteSession(token: string): Promise<void> {
+    if (!token) return;
+    await this.sb.from('nextearn_sessions').delete().eq('token', token);
+  }
+
+  public async getAdminAuthStatus(): Promise<{ configured: boolean; envConfigured: boolean }> {
+    const envPass = this.env.ADMIN_PASSCODE?.trim();
+    if (envPass) {
+      return { configured: true, envConfigured: true };
+    }
+    const { data } = await this.sb
+      .from('nextearn_admin_config')
+      .select('passcode_hash')
+      .eq('id', 1)
+      .maybeSingle();
+    return { configured: Boolean(data?.passcode_hash), envConfigured: false };
+  }
+
+  public async claimAdminPasscode(passcode: string): Promise<{ ok: boolean; error?: string }> {
+    const clean = passcode.trim();
+    if (clean.length < 4) {
+      return { ok: false, error: 'Passcode must be at least 4 characters.' };
+    }
+    const status = await this.getAdminAuthStatus();
+    if (status.configured) {
+      return { ok: false, error: 'Admin passcode is already configured.' };
+    }
+    const hashed = await hashSecretWeb(clean);
+    const { error } = await this.sb.from('nextearn_admin_config').upsert({
+      id: 1,
+      passcode_hash: hashed,
+      updated_at: new Date().toISOString(),
+    });
+    if (error) {
+      return { ok: false, error: `Failed to save admin passcode: ${error.message}` };
+    }
+    return { ok: true };
+  }
+
+  public async verifyAdminPasscode(passcode: string): Promise<boolean> {
+    const envPass = this.env.ADMIN_PASSCODE?.trim();
+    if (envPass) {
+      return constantTimeEqualStrings(passcode, envPass);
+    }
+    const { data } = await this.sb
+      .from('nextearn_admin_config')
+      .select('passcode_hash')
+      .eq('id', 1)
+      .maybeSingle();
+    if (!data?.passcode_hash) return false;
+    return verifyStoredSecret(passcode, String(data.passcode_hash));
+  }
+
+  public async getSettings(): Promise<AppSettings> {
+    const { data } = await this.sb
+      .from('nextearn_settings')
+      .select('*')
+      .eq('id', 1)
+      .maybeSingle();
+    return this.mapSettingsRow(data);
+  }
+
+  public async updateSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
+    const current = await this.getSettings();
+    const next: AppSettings = {
+      bkashNumber: String(patch.bkashNumber ?? current.bkashNumber).trim(),
+      nagadNumber: String(patch.nagadNumber ?? current.nagadNumber).trim(),
+      telegramUrl: String(patch.telegramUrl ?? current.telegramUrl).trim(),
+      supportUrl: String(patch.supportUrl ?? current.supportUrl).trim(),
+      supportHandle: String(patch.supportHandle ?? current.supportHandle).trim(),
+      minDeposit: Math.max(100, Number(patch.minDeposit ?? current.minDeposit)),
+      minWithdraw: Math.max(50, Number(patch.minWithdraw ?? current.minWithdraw)),
+      regBonus: Math.max(0, Number(patch.regBonus ?? current.regBonus)),
+      latestNotice: String(patch.latestNotice ?? current.latestNotice).trim(),
+    };
+
+    await this.sb.from('nextearn_settings').upsert({
+      id: 1,
+      bkash_number: next.bkashNumber,
+      nagad_number: next.nagadNumber,
+      telegram_url: next.telegramUrl,
+      support_url: next.supportUrl,
+      support_handle: next.supportHandle,
+      min_deposit: next.minDeposit,
+      min_withdraw: next.minWithdraw,
+      reg_bonus: next.regBonus,
+      latest_notice: next.latestNotice,
+      updated_at: new Date().toISOString(),
+    });
+
+    if (patch.latestNotice && patch.latestNotice.trim() !== current.latestNotice) {
+      await this.sb.from('nextearn_notices').insert({
+        id: `notice-${Date.now()}`,
+        title: 'Admin Announcement',
+        message: next.latestNotice,
+        date_label: formatNowLabel(),
+        unread: true,
+      });
+    }
+    return next;
+  }
+
+  public async getPlans(): Promise<InvestmentPlan[]> {
+    const { data } = await this.sb
+      .from('nextearn_plans')
+      .select('*')
+      .order('sort_order', { ascending: true });
+    if (!data || data.length === 0) {
+      return DEFAULT_PLANS.map((p) => ({ ...p }));
+    }
+    return data.map((r) => this.mapPlanRow(r));
+  }
+
+  public async updatePlan(
+    planId: string,
+    patch: Partial<InvestmentPlan>
+  ): Promise<InvestmentPlan | null> {
+    const plans = await this.getPlans();
+    const existing = plans.find((p) => p.id === planId);
+    if (!existing) return null;
+
+    const updated: InvestmentPlan = {
+      ...existing,
+      title: patch.title !== undefined ? String(patch.title).trim() : existing.title,
+      price: patch.price !== undefined ? Math.max(100, Number(patch.price)) : existing.price,
+      dailyIncome:
+        patch.dailyIncome !== undefined
+          ? Math.max(1, Number(patch.dailyIncome))
+          : existing.dailyIncome,
+      cycleDays:
+        patch.cycleDays !== undefined
+          ? Math.max(1, Math.round(Number(patch.cycleDays)))
+          : existing.cycleDays,
+      maxLimit:
+        patch.maxLimit !== undefined
+          ? Math.max(1, Math.round(Number(patch.maxLimit)))
+          : existing.maxLimit,
+      totalIncome: 0,
+    };
+    updated.totalIncome =
+      patch.totalIncome !== undefined
+        ? Number(patch.totalIncome)
+        : updated.dailyIncome * updated.cycleDays;
+
+    await this.sb
+      .from('nextearn_plans')
+      .update({
+        title: updated.title,
+        price: updated.price,
+        daily_income: updated.dailyIncome,
+        cycle_days: updated.cycleDays,
+        total_income: updated.totalIncome,
+        max_limit: updated.maxLimit,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', planId);
+
+    return updated;
+  }
+
+  public async getNotices(): Promise<NoticeItem[]> {
+    const { data } = await this.sb
+      .from('nextearn_notices')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(15);
+    return (data ?? []).map((r) => ({
+      id: String(r.id),
+      title: String(r.title),
+      message: String(r.message),
+      date: String(r.date_label),
+      unread: Boolean(r.unread),
+    }));
+  }
+
+  public async getMessages(): Promise<CommunityMessage[]> {
+    const { data } = await this.sb
+      .from('nextearn_messages')
+      .select('*')
+      .order('created_at', { ascending: true })
+      .limit(50);
+    return (data ?? []).map((r) => ({
+      id: String(r.id),
+      author: String(r.author),
+      badge: r.badge ? String(r.badge) : undefined,
+      message: String(r.message),
+      time: String(r.time_label),
+      isOfficial: Boolean(r.is_official),
+    }));
+  }
+
+  public async addCommunityMessage(uid: string, text: string): Promise<CommunityMessage | null> {
+    const user = await this.getStoredUserByUid(uid);
+    if (!user || user.isBanned) return null;
+    const msg: CommunityMessage = {
+      id: `msg-${Date.now()}`,
+      author: user.name,
+      badge: 'Verified',
+      message: text.trim().slice(0, 500),
+      time: formatNowLabel(),
+      isOfficial: false,
+    };
+    await this.sb.from('nextearn_messages').insert({
+      id: msg.id,
+      user_uid: uid,
+      author: msg.author,
+      badge: msg.badge,
+      message: msg.message,
+      time_label: msg.time,
+      is_official: false,
+    });
+    return msg;
+  }
+
+  private async getStoredUserByUid(uid: string): Promise<StoredUser | null> {
+    const cleanUid = uid.trim().toUpperCase();
+    const { data } = await this.sb
+      .from('nextearn_users')
+      .select('*')
+      .eq('uid', cleanUid)
+      .maybeSingle();
+    return data ? this.mapUserRow(data) : null;
+  }
+
+  private async getStoredUserByPhone(phone: string): Promise<StoredUser | null> {
+    const clean = phone.replace(/\D/g, '');
+    const stripped = clean.replace(/^0+/, '');
+    const candidates = Array.from(
+      new Set([clean, stripped, stripped ? `0${stripped}` : ''].filter(Boolean))
+    );
+    if (candidates.length === 0) return null;
+
+    const { data, error } = await this.sb
+      .from('nextearn_users')
+      .select('*')
+      .in('phone', candidates)
+      .limit(1)
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(`Database query failed: ${error.message}`);
+    }
+    return data ? this.mapUserRow(data) : null;
+  }
+
+  private async getStoredUserByInviteCode(code: string): Promise<StoredUser | null> {
+    const clean = code.trim();
+    if (!clean) return null;
+    const { data } = await this.sb
+      .from('nextearn_users')
+      .select('*')
+      .eq('invite_code', clean)
+      .maybeSingle();
+    return data ? this.mapUserRow(data) : null;
+  }
+
+  public async registerUser(payload: {
+    phone: string;
+    countryCode: string;
+    password: string;
+    name?: string;
+    inviteCode?: string;
+  }): Promise<{ ok: true; user: UserAccount } | { ok: false; error: string }> {
+    const cleanPhone = payload.phone.replace(/\D/g, '');
+    if (cleanPhone.length < 6) {
+      return { ok: false, error: 'Please enter a valid phone number.' };
+    }
+    if (!payload.password || payload.password.length < 4) {
+      return { ok: false, error: 'Password must be at least 4 characters.' };
+    }
+
+    const existing = await this.getStoredUserByPhone(cleanPhone);
+    if (existing) {
+      return { ok: false, error: 'This phone number is already registered. Please log in.' };
+    }
+
+    const settings = await this.getSettings();
+    const referrer = payload.inviteCode
+      ? await this.getStoredUserByInviteCode(payload.inviteCode)
+      : null;
+
+    const passwordHash = await hashSecretWeb(payload.password);
+
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const uid = `NE${Math.floor(10000 + Math.random() * 89999)}`;
+      const inviteCode = String(Math.floor(100000000 + Math.random() * 899999999));
+
+      const newUser: StoredUser = {
+        id: uid,
+        name: payload.name?.trim() || `Member ${cleanPhone.slice(-4)}`,
+        phone: cleanPhone,
+        maskedPhone: maskPhone(cleanPhone),
+        countryCode: payload.countryCode || '+880',
+        passwordHash,
+        avatar: DEFAULT_AVATAR,
+        verified: true,
+        isBanned: false,
+        status: 'Active',
+        mainBalance: settings.regBonus,
+        profitBalance: 0,
+        bonusBalance: 0,
+        investedBalance: 0,
+        rechargeBalance: 0,
+        inviteCode,
+        referredByUid: referrer ? referrer.id : null,
+        invitesCount: 0,
+        teamEarned: 0,
+        teamEarnedToday: 0,
+      };
+
+      const { error } = await this.sb.from('nextearn_users').insert({
+        uid: newUser.id,
+        name: newUser.name,
+        phone: newUser.phone,
+        masked_phone: newUser.maskedPhone,
+        country_code: newUser.countryCode,
+        password_hash: newUser.passwordHash,
+        avatar: newUser.avatar,
+        verified: true,
+        is_banned: false,
+        main_balance: newUser.mainBalance,
+        profit_balance: 0,
+        bonus_balance: 0,
+        invested_balance: 0,
+        recharge_balance: 0,
+        invite_code: newUser.inviteCode,
+        referred_by_uid: newUser.referredByUid,
+        invites_count: 0,
+        team_earned: 0,
+        team_earned_today: 0,
+      });
+
+      if (!error) {
+        const bonusRecord: TransactionRecord = {
+          id: `TXN-${Math.floor(10000 + Math.random() * 89999)}`,
+          userUid: uid,
+          userPhone: newUser.maskedPhone,
+          type: 'bonus',
+          title: 'Registration Bonus',
+          method: 'System Credit',
+          amount: settings.regBonus,
+          status: 'Completed',
+          timestamp: formatNowLabel(),
+          isCredit: true,
+        };
+
+        await this.sb.from('nextearn_transactions').insert({
+          id: bonusRecord.id,
+          user_uid: uid,
+          user_phone: newUser.maskedPhone,
+          type: 'bonus',
+          title: bonusRecord.title,
+          method: bonusRecord.method,
+          amount: bonusRecord.amount,
+          status: 'Completed',
+          timestamp_label: bonusRecord.timestamp,
+          is_credit: true,
+        });
+
+        if (referrer) {
+          await this.sb
+            .from('nextearn_users')
+            .update({ invites_count: referrer.invitesCount + 1 })
+            .eq('uid', referrer.id);
+        }
+
+        return { ok: true, user: toPublicUser(newUser) };
+      }
+
+      if (error.code === '23505') {
+        // Check whether phone collided vs uid/invite_code collision
+        if (error.message.includes('phone')) {
+          return {
+            ok: false,
+            error: 'This phone number is already registered. Please log in.',
+          };
+        }
+        continue;
+      }
+
+      return { ok: false, error: `Registration failed: ${error.message}` };
+    }
+
+    return { ok: false, error: 'Registration failed. Please try again.' };
+  }
+
+  public async loginUser(
+    phone: string,
+    password: string
+  ): Promise<{ ok: true; user: UserAccount } | { ok: false; error: string; banned?: boolean }> {
+    const cleanPhone = phone.replace(/\D/g, '');
+    if (!cleanPhone) {
+      return { ok: false, error: 'Please enter a valid phone number.' };
+    }
+    const user = await this.getStoredUserByPhone(cleanPhone);
+    if (!user) {
+      return { ok: false, error: 'Account not found. Please sign up first.' };
+    }
+    if (user.isBanned) {
+      return {
+        ok: false,
+        banned: true,
+        error: 'Your account has been suspended by administration.',
+      };
+    }
+    const ok = await verifyStoredSecret(password, user.passwordHash);
+    if (!ok) {
+      return { ok: false, error: 'Invalid phone number or password.' };
+    }
+    return { ok: true, user: toPublicUser(user) };
+  }
+
+  public async getRecentLiveActivity(): Promise<LiveActivityEntry[]> {
+    const { data } = await this.sb
+      .from('nextearn_transactions')
+      .select('*')
+      .in('type', ['deposit', 'withdraw', 'bonus'])
+      .order('created_at', { ascending: false })
+      .limit(12);
+    const txs = (data ?? []).map((r) => this.mapTxRow(r));
+    return txs.map((r) => ({
+      id: `act-${r.id}`,
+      userLabel: r.userPhone || '017****144',
+      category:
+        r.type === 'deposit'
+          ? 'Deposit'
+          : r.type === 'withdraw'
+          ? 'Withdraw'
+          : 'Team Commission',
+      detail: r.method || r.title,
+      amount: r.amount,
+      timeAgo: r.timestamp,
+    }));
+  }
+
+  public async getUserState(uid: string) {
+    const stored = await this.getStoredUserByUid(uid);
+    if (!stored) return null;
+
+    const [plans, settings, notices, messages, apRes, txRes, walRes, liveActivity] =
+      await Promise.all([
+        this.getPlans(),
+        this.getSettings(),
+        this.getNotices(),
+        this.getMessages(),
+        this.sb
+          .from('nextearn_active_plans')
+          .select('*')
+          .eq('user_uid', stored.id)
+          .order('created_at', { ascending: false }),
+        this.sb
+          .from('nextearn_transactions')
+          .select('*')
+          .eq('user_uid', stored.id)
+          .order('created_at', { ascending: false }),
+        this.sb
+          .from('nextearn_wallets')
+          .select('*')
+          .eq('user_uid', stored.id)
+          .order('created_at', { ascending: false }),
+        this.getRecentLiveActivity(),
+      ]);
+
+    const activePlans = (apRes.data ?? []).map((r) => this.mapActivePlanRow(r));
+    const records = (txRes.data ?? []).map((r) => this.mapTxRow(r));
+    const wallets: BankWallet[] = (walRes.data ?? []).map((r) => ({
+      id: String(r.id),
+      provider: r.provider as BankWallet['provider'],
+      accountName: String(r.account_name),
+      accountNumber: String(r.account_number),
+      bankName: r.bank_name ? String(r.bank_name) : undefined,
+      addedAt: String(r.added_at),
+    }));
+
+    return {
+      user: toPublicUser(stored),
+      activePlans,
+      records,
+      wallets,
+      plans,
+      settings,
+      notices,
+      messages,
+      liveActivity,
+    };
+  }
+
+  public async submitDeposit(
+    uid: string,
+    amount: number,
+    method: 'BKASH' | 'NAGAD',
+    trxId: string
+  ): Promise<{ ok: true; record: TransactionRecord } | { ok: false; error: string }> {
+    const user = await this.getStoredUserByUid(uid);
+    if (!user) return { ok: false, error: 'User not found.' };
+    if (user.isBanned) return { ok: false, error: 'Account is suspended.' };
+
+    const settings = await this.getSettings();
+    if (!Number.isFinite(amount) || amount < settings.minDeposit) {
+      return { ok: false, error: `Minimum deposit is BDT ${settings.minDeposit}.` };
+    }
+    const cleanTrx = trxId.trim().toUpperCase();
+    if (cleanTrx.length < 4) {
+      return { ok: false, error: 'Please enter a valid Transaction ID.' };
+    }
+
+    const record: TransactionRecord = {
+      id: `TXN-${Math.floor(10000 + Math.random() * 89999)}`,
+      userUid: user.id,
+      userPhone: user.maskedPhone,
+      type: 'deposit',
+      title: `Recharge via ${method}`,
+      method: `${method} · ${cleanTrx}`,
+      trxId: cleanTrx,
+      amount,
+      status: 'Pending',
+      timestamp: formatNowLabel(),
+      isCredit: true,
+    };
+
+    await this.sb.from('nextearn_transactions').insert({
+      id: record.id,
+      user_uid: user.id,
+      user_phone: user.maskedPhone,
+      type: 'deposit',
+      title: record.title,
+      method: record.method,
+      trx_id: cleanTrx,
+      amount,
+      status: 'Pending',
+      timestamp_label: record.timestamp,
+      is_credit: true,
+    });
+
+    return { ok: true, record };
+  }
+
+  public async submitWithdraw(
+    uid: string,
+    amount: number,
+    method: string,
+    accountNumber: string
+  ): Promise<{ ok: true; record: TransactionRecord } | { ok: false; error: string }> {
+    const user = await this.getStoredUserByUid(uid);
+    if (!user) return { ok: false, error: 'User not found.' };
+    if (user.isBanned) return { ok: false, error: 'Account is suspended.' };
+
+    const settings = await this.getSettings();
+    if (!Number.isFinite(amount) || amount < settings.minWithdraw) {
+      return { ok: false, error: `Minimum withdrawal is BDT ${settings.minWithdraw}.` };
+    }
+    const cleanAcc = accountNumber.trim();
+    if (cleanAcc.length < 6) {
+      return { ok: false, error: 'Please enter a valid account number.' };
+    }
+
+    const hasDepositedAndBoughtPlan =
+      user.rechargeBalance >= settings.minDeposit && user.investedBalance > 0;
+
+    if (!hasDepositedAndBoughtPlan && amount > user.profitBalance) {
+      return {
+        ok: false,
+        error: `Commission / Bonus balance is locked until you deposit (min ৳${settings.minDeposit}) and purchase a package.`,
+      };
+    }
+
+    const withdrawable = hasDepositedAndBoughtPlan
+      ? user.mainBalance + user.profitBalance + user.bonusBalance
+      : user.profitBalance;
+
+    if (amount > withdrawable) {
+      return { ok: false, error: 'Insufficient withdrawable balance.' };
+    }
+
+    let remaining = amount;
+    let newProfit = user.profitBalance;
+    let newBonus = user.bonusBalance;
+    let newMain = user.mainBalance;
+
+    if (newProfit >= remaining) {
+      newProfit -= remaining;
+      remaining = 0;
+    } else {
+      remaining -= newProfit;
+      newProfit = 0;
+    }
+    if (remaining > 0) {
+      if (newBonus >= remaining) {
+        newBonus -= remaining;
+        remaining = 0;
+      } else {
+        remaining -= newBonus;
+        newBonus = 0;
+      }
+    }
+    if (remaining > 0) {
+      newMain = Math.max(0, newMain - remaining);
+    }
+
+    const record: TransactionRecord = {
+      id: `TXN-${Math.floor(10000 + Math.random() * 89999)}`,
+      userUid: user.id,
+      userPhone: user.maskedPhone,
+      type: 'withdraw',
+      title: `Withdraw to ${method}`,
+      method: cleanAcc,
+      accountNumber: cleanAcc,
+      amount,
+      status: 'Pending',
+      timestamp: formatNowLabel(),
+      isCredit: false,
+    };
+
+    await this.sb
+      .from('nextearn_users')
+      .update({
+        main_balance: Number(newMain.toFixed(2)),
+        profit_balance: Number(newProfit.toFixed(2)),
+        bonus_balance: Number(newBonus.toFixed(2)),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('uid', user.id);
+
+    await this.sb.from('nextearn_transactions').insert({
+      id: record.id,
+      user_uid: user.id,
+      user_phone: user.maskedPhone,
+      type: 'withdraw',
+      title: record.title,
+      method: record.method,
+      account_number: cleanAcc,
+      amount,
+      status: 'Pending',
+      timestamp_label: record.timestamp,
+      is_credit: false,
+    });
+
+    return { ok: true, record };
+  }
+
+  public async buyPlan(uid: string, planId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+    const user = await this.getStoredUserByUid(uid);
+    if (!user) return { ok: false, error: 'User not found.' };
+    if (user.isBanned) return { ok: false, error: 'Account is suspended.' };
+
+    const plans = await this.getPlans();
+    const plan = plans.find((p) => p.id === planId);
+    if (!plan) return { ok: false, error: 'Plan not found.' };
+
+    if (user.mainBalance < plan.price) {
+      return {
+        ok: false,
+        error: `Insufficient Main Balance. You need BDT ${(plan.price - user.mainBalance).toFixed(2)} more.`,
+      };
+    }
+
+    const nextMain = Number((user.mainBalance - plan.price).toFixed(2));
+    const nextInvested = Number((user.investedBalance + plan.price).toFixed(2));
+
+    const activePlan: ActivePlan = {
+      id: `AP-${Date.now()}`,
+      userUid: user.id,
+      planId: plan.id,
+      title: plan.title,
+      image: plan.image,
+      price: plan.price,
+      dailyIncome: plan.dailyIncome,
+      cycleDays: plan.cycleDays,
+      daysCompleted: 0,
+      totalEarned: 0,
+      purchasedAt: new Date().toLocaleDateString('en-US'),
+      lastClaimedAt: null,
+    };
+
+    const planTxId = `TXN-${Math.floor(10000 + Math.random() * 89999)}`;
+
+    await this.sb
+      .from('nextearn_users')
+      .update({
+        main_balance: nextMain,
+        invested_balance: nextInvested,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('uid', user.id);
+
+    await this.sb
+      .from('nextearn_plans')
+      .update({ purchased_count: plan.purchasedCount + 1 })
+      .eq('id', plan.id);
+
+    await this.sb.from('nextearn_active_plans').insert({
+      id: activePlan.id,
+      user_uid: user.id,
+      plan_id: activePlan.planId,
+      title: activePlan.title,
+      image: activePlan.image,
+      price: activePlan.price,
+      daily_income: activePlan.dailyIncome,
+      cycle_days: activePlan.cycleDays,
+      days_completed: 0,
+      total_earned: 0,
+      purchased_at: activePlan.purchasedAt,
+      last_claimed_at: null,
+    });
+
+    await this.sb.from('nextearn_transactions').insert({
+      id: planTxId,
+      user_uid: user.id,
+      user_phone: user.maskedPhone,
+      type: 'plan',
+      title: `Purchased ${plan.title}`,
+      method: 'Main Balance',
+      amount: plan.price,
+      status: 'Completed',
+      timestamp_label: formatNowLabel(),
+      is_credit: false,
+    });
+
+    // 3-Level Referral Commission Credit (21% L1, 3% L2, 1% L3) when user has deposited
+    const settings = await this.getSettings();
+    if (user.rechargeBalance >= settings.minDeposit) {
+      const tiers = [
+        { rate: COMMISSION_RATES.level1, label: 'Level 1 (21%)' },
+        { rate: COMMISSION_RATES.level2, label: 'Level 2 (3%)' },
+        { rate: COMMISSION_RATES.level3, label: 'Level 3 (1%)' },
+      ];
+      let currentRefUid = user.referredByUid ?? null;
+
+      for (const tier of tiers) {
+        if (!currentRefUid) break;
+        const refUser = await this.getStoredUserByUid(currentRefUid);
+        if (!refUser) break;
+
+        const commission = Number((plan.price * tier.rate).toFixed(2));
+        if (commission > 0 && !refUser.isBanned) {
+          await this.sb
+            .from('nextearn_users')
+            .update({
+              bonus_balance: Number((refUser.bonusBalance + commission).toFixed(2)),
+              team_earned: Number((refUser.teamEarned + commission).toFixed(2)),
+              team_earned_today: Number((refUser.teamEarnedToday + commission).toFixed(2)),
+            })
+            .eq('uid', refUser.id);
+
+          await this.sb.from('nextearn_transactions').insert({
+            id: `TXN-${Math.floor(10000 + Math.random() * 89999)}`,
+            user_uid: refUser.id,
+            user_phone: refUser.maskedPhone,
+            type: 'bonus',
+            title: `Team Commission · ${tier.label}`,
+            method: `${plan.title} (${user.maskedPhone})`,
+            amount: commission,
+            status: 'Completed',
+            timestamp_label: formatNowLabel(),
+            is_credit: true,
+          });
+        }
+        currentRefUid = refUser.referredByUid ?? null;
+      }
+    }
+
+    return { ok: true };
+  }
+
+  public async claimDailyProfit(
+    uid: string,
+    activePlanId: string
+  ): Promise<{ ok: true; record: TransactionRecord } | { ok: false; error: string }> {
+    const user = await this.getStoredUserByUid(uid);
+    if (!user || user.isBanned) return { ok: false, error: 'Account unavailable.' };
+
+    const { data } = await this.sb
+      .from('nextearn_active_plans')
+      .select('*')
+      .eq('id', activePlanId)
+      .eq('user_uid', user.id)
+      .maybeSingle();
+
+    if (!data) return { ok: false, error: 'Active plan not found.' };
+    const target = this.mapActivePlanRow(data);
+    if (target.daysCompleted >= target.cycleDays) {
+      return { ok: false, error: 'Plan cycle is already complete.' };
+    }
+
+    const nextProfit = Number((user.profitBalance + target.dailyIncome).toFixed(2));
+    const nextDays = target.daysCompleted + 1;
+    const nextEarned = Number((target.totalEarned + target.dailyIncome).toFixed(2));
+    const nowLabel = formatNowLabel();
+
+    const record: TransactionRecord = {
+      id: `TXN-${Math.floor(10000 + Math.random() * 89999)}`,
+      userUid: user.id,
+      userPhone: user.maskedPhone,
+      type: 'earning',
+      title: `Daily Profit · ${target.title}`,
+      method: 'Auto Settlement',
+      amount: target.dailyIncome,
+      status: 'Completed',
+      timestamp: nowLabel,
+      isCredit: true,
+    };
+
+    await this.sb
+      .from('nextearn_users')
+      .update({ profit_balance: nextProfit })
+      .eq('uid', user.id);
+
+    await this.sb
+      .from('nextearn_active_plans')
+      .update({
+        days_completed: nextDays,
+        total_earned: nextEarned,
+        last_claimed_at: nowLabel,
+      })
+      .eq('id', target.id);
+
+    await this.sb.from('nextearn_transactions').insert({
+      id: record.id,
+      user_uid: user.id,
+      user_phone: user.maskedPhone,
+      type: 'earning',
+      title: record.title,
+      method: record.method,
+      amount: record.amount,
+      status: 'Completed',
+      timestamp_label: record.timestamp,
+      is_credit: true,
+    });
+
+    return { ok: true, record };
+  }
+
+  public async addWallet(
+    uid: string,
+    wallet: Omit<BankWallet, 'id' | 'addedAt'>
+  ): Promise<void> {
+    await this.sb.from('nextearn_wallets').insert({
+      id: `WAL-${Date.now()}`,
+      user_uid: uid,
+      provider: wallet.provider,
+      account_name: wallet.accountName,
+      account_number: wallet.accountNumber,
+      bank_name: wallet.bankName ?? null,
+      added_at: 'Just now',
+    });
+  }
+
+  public async deleteWallet(uid: string, walletId: string): Promise<void> {
+    await this.sb
+      .from('nextearn_wallets')
+      .delete()
+      .eq('id', walletId)
+      .eq('user_uid', uid);
+  }
+
+  public async getAdminDashboard(searchQuery = '') {
+    const q = searchQuery.trim().toLowerCase();
+    const [uRes, tRes, apRes, plans, settings, notices] = await Promise.all([
+      this.sb.from('nextearn_users').select('*').order('created_at', { ascending: false }),
+      this.sb
+        .from('nextearn_transactions')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(120),
+      this.sb.from('nextearn_active_plans').select('*'),
+      this.getPlans(),
+      this.getSettings(),
+      this.getNotices(),
+    ]);
+
+    const users = (uRes.data ?? []).map((r) => this.mapUserRow(r));
+    const transactions = (tRes.data ?? []).map((r) => this.mapTxRow(r));
+    const activePlans = (apRes.data ?? []).map((r) => this.mapActivePlanRow(r));
+
+    const activePlansByUser: Record<string, number> = {};
+    for (const ap of activePlans) {
+      if (ap.userUid) {
+        activePlansByUser[ap.userUid] = (activePlansByUser[ap.userUid] || 0) + 1;
+      }
+    }
+
+    const filteredUsers = q
+      ? users.filter(
+          (u) =>
+            u.id.toLowerCase().includes(q) ||
+            u.phone.toLowerCase().includes(q) ||
+            u.name.toLowerCase().includes(q)
+        )
+      : users;
+
+    const stats: AdminStats = {
+      totalUsers: users.length,
+      bannedUsers: users.filter((u) => u.isBanned).length,
+      totalPackagesBought: activePlans.length,
+      totalInvestedVolume: users.reduce((sum, u) => sum + u.investedBalance, 0),
+      pendingDeposits: transactions.filter(
+        (t) => t.type === 'deposit' && t.status === 'Pending'
+      ).length,
+      pendingWithdrawals: transactions.filter(
+        (t) => t.type === 'withdraw' && t.status === 'Pending'
+      ).length,
+      totalDepositsApproved: transactions
+        .filter((t) => t.type === 'deposit' && t.status === 'Completed')
+        .reduce((sum, t) => sum + t.amount, 0),
+      totalWithdrawalsApproved: transactions
+        .filter((t) => t.type === 'withdraw' && t.status === 'Completed')
+        .reduce((sum, t) => sum + t.amount, 0),
+      storageMode: 'supabase',
+      supabaseRealtimeConnected: true,
+    };
+
+    return {
+      stats,
+      users: filteredUsers.map(toPublicUser),
+      transactions,
+      plans,
+      settings,
+      notices,
+      activePlansByUser,
+    };
+  }
+
+  public async adjustUserBalance(
+    uid: string,
+    wallet: 'main' | 'profit' | 'bonus',
+    operation: 'add' | 'deduct',
+    amount: number,
+    note?: string
+  ): Promise<{ ok: true; user: UserAccount } | { ok: false; error: string }> {
+    const user = await this.getStoredUserByUid(uid);
+    if (!user) return { ok: false, error: `User UID "${uid}" not found.` };
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return { ok: false, error: 'Amount must be greater than 0.' };
+    }
+
+    const delta = operation === 'add' ? amount : -amount;
+    if (wallet === 'main') {
+      user.mainBalance = Math.max(0, Number((user.mainBalance + delta).toFixed(2)));
+    } else if (wallet === 'profit') {
+      user.profitBalance = Math.max(0, Number((user.profitBalance + delta).toFixed(2)));
+    } else {
+      user.bonusBalance = Math.max(0, Number((user.bonusBalance + delta).toFixed(2)));
+    }
+
+    const txId = `TXN-${Math.floor(10000 + Math.random() * 89999)}`;
+    const title =
+      note?.trim() || `Admin ${operation === 'add' ? 'Credit' : 'Deduction'} (${wallet})`;
+
+    await this.sb
+      .from('nextearn_users')
+      .update({
+        main_balance: user.mainBalance,
+        profit_balance: user.profitBalance,
+        bonus_balance: user.bonusBalance,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('uid', user.id);
+
+    await this.sb.from('nextearn_transactions').insert({
+      id: txId,
+      user_uid: user.id,
+      user_phone: user.maskedPhone,
+      type: operation === 'add' ? 'bonus' : 'withdraw',
+      title,
+      method: 'Admin Adjustment',
+      amount,
+      status: 'Completed',
+      timestamp_label: formatNowLabel(),
+      is_credit: operation === 'add',
+    });
+
+    return { ok: true, user: toPublicUser(user) };
+  }
+
+  public async setUserBan(
+    uid: string,
+    isBanned: boolean
+  ): Promise<{ ok: true; user: UserAccount } | { ok: false; error: string }> {
+    const user = await this.getStoredUserByUid(uid);
+    if (!user) return { ok: false, error: `User UID "${uid}" not found.` };
+
+    user.isBanned = isBanned;
+    user.status = isBanned ? 'Banned' : 'Active';
+
+    await this.sb
+      .from('nextearn_users')
+      .update({ is_banned: isBanned, updated_at: new Date().toISOString() })
+      .eq('uid', user.id);
+
+    return { ok: true, user: toPublicUser(user) };
+  }
+
+  public async processTransaction(
+    txId: string,
+    action: 'approve' | 'reject'
+  ): Promise<{ ok: true; record: TransactionRecord } | { ok: false; error: string }> {
+    const { data } = await this.sb
+      .from('nextearn_transactions')
+      .select('*')
+      .eq('id', txId)
+      .maybeSingle();
+    if (!data) return { ok: false, error: 'Transaction not found.' };
+
+    const tx = this.mapTxRow(data);
+    if (tx.status !== 'Pending') {
+      return { ok: false, error: `Transaction is already ${tx.status}.` };
+    }
+
+    const user = tx.userUid ? await this.getStoredUserByUid(tx.userUid) : null;
+    tx.status = action === 'approve' ? 'Completed' : 'Rejected';
+
+    if (tx.type === 'deposit' && action === 'approve' && user) {
+      user.mainBalance = Number((user.mainBalance + tx.amount).toFixed(2));
+      user.rechargeBalance = Number((user.rechargeBalance + tx.amount).toFixed(2));
+    } else if (tx.type === 'withdraw' && action === 'reject' && user) {
+      user.mainBalance = Number((user.mainBalance + tx.amount).toFixed(2));
+    }
+
+    await this.sb
+      .from('nextearn_transactions')
+      .update({ status: tx.status })
+      .eq('id', tx.id);
+
+    if (user) {
+      await this.sb
+        .from('nextearn_users')
+        .update({
+          main_balance: user.mainBalance,
+          recharge_balance: user.rechargeBalance,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('uid', user.id);
+    }
+
+    return { ok: true, record: tx };
+  }
+}
+
+export async function handleWorkerApiRequest(
+  request: Request,
+  env: WorkerSupabaseEnv
+): Promise<Response> {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  const method = request.method.toUpperCase();
+
+  const supabaseUrl = env.SUPABASE_URL?.trim() || '';
+  const serviceRoleKey = env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '';
+  const anonKey = env.SUPABASE_ANON_KEY?.trim() || '';
+
+  if (path === '/api/health' && method === 'GET') {
+    return jsonResponse({
+      ok: Boolean(supabaseUrl && serviceRoleKey),
+      storage: supabaseUrl && serviceRoleKey ? 'supabase' : 'unconfigured',
+    });
+  }
+
+  if (!supabaseUrl || !serviceRoleKey) {
+    return jsonResponse(
+      {
+        error:
+          'Server database is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Workers Variables & Secrets.',
+      },
+      503
+    );
+  }
+
+  const store = new WorkerSupabaseStore(env);
+
+  try {
+    // Public Config (+ public anon key for optional client Supabase Realtime)
+    if (path === '/api/public/config' && method === 'GET') {
+      const [settings, plans, notices, messages, liveActivity] = await Promise.all([
+        store.getSettings(),
+        store.getPlans(),
+        store.getNotices(),
+        store.getMessages(),
+        store.getRecentLiveActivity(),
+      ]);
+      return jsonResponse({
+        settings,
+        plans,
+        notices,
+        messages,
+        liveActivity,
+        realtime: supabaseUrl && anonKey ? { url: supabaseUrl, anonKey } : null,
+      });
+    }
+
+    // Auth Session
+    if (path === '/api/auth/session' && method === 'GET') {
+      const token = extractToken(request);
+      if (!token) return jsonResponse({ error: 'Not authenticated' }, 401);
+      const sess = await store.getSession(token);
+      if (!sess || sess.role !== 'user' || !sess.userUid) {
+        return jsonResponse({ error: 'Invalid session' }, 401);
+      }
+      const state = await store.getUserState(sess.userUid);
+      if (!state) return jsonResponse({ error: 'User not found' }, 401);
+      return jsonResponse({ token, state });
+    }
+
+    // Register
+    if (path === '/api/auth/register' && method === 'POST') {
+      const body = await readJsonBody(request);
+      const result = await store.registerUser({
+        phone: String(body.phone ?? ''),
+        countryCode: String(body.countryCode ?? '+880'),
+        password: String(body.password ?? ''),
+        name: typeof body.name === 'string' ? body.name : undefined,
+        inviteCode: typeof body.inviteCode === 'string' ? body.inviteCode : undefined,
+      });
+
+      if (!result.ok) {
+        return jsonResponse({ error: result.error }, 400);
+      }
+
+      const token = await store.createSession('user', result.user.id);
+      const state = await store.getUserState(result.user.id);
+      return jsonResponse({ token, state }, 200, {
+        'Set-Cookie': buildSetCookieHeader(request, token),
+      });
+    }
+
+    // Login
+    if (path === '/api/auth/login' && method === 'POST') {
+      const body = await readJsonBody(request);
+      const result = await store.loginUser(
+        String(body.phone ?? ''),
+        String(body.password ?? '')
+      );
+      if (!result.ok) {
+        return jsonResponse(
+          { error: result.error, banned: result.banned },
+          result.banned ? 403 : 401
+        );
+      }
+      const token = await store.createSession('user', result.user.id);
+      const state = await store.getUserState(result.user.id);
+      return jsonResponse({ token, state }, 200, {
+        'Set-Cookie': buildSetCookieHeader(request, token),
+      });
+    }
+
+    // Logout
+    if (path === '/api/auth/logout' && method === 'POST') {
+      const token = extractToken(request);
+      if (token) await store.deleteSession(token);
+      return jsonResponse({ ok: true }, 200, {
+        'Set-Cookie': buildClearCookieHeader(request),
+      });
+    }
+
+    // Protected User Endpoints
+    const requireUserUid = async (): Promise<string | Response> => {
+      const token = extractToken(request);
+      const sess = await store.getSession(token);
+      if (!sess || sess.role !== 'user' || !sess.userUid) {
+        return jsonResponse({ error: 'Authentication required.' }, 401);
+      }
+      return sess.userUid;
+    };
+
+    if (path === '/api/user/state' && method === 'GET') {
+      const uidOrRes = await requireUserUid();
+      if (uidOrRes instanceof Response) return uidOrRes;
+      const state = await store.getUserState(uidOrRes);
+      if (!state) return jsonResponse({ error: 'User not found.' }, 404);
+      return jsonResponse({ state });
+    }
+
+    if (path === '/api/user/deposit' && method === 'POST') {
+      const uidOrRes = await requireUserUid();
+      if (uidOrRes instanceof Response) return uidOrRes;
+      const body = await readJsonBody(request);
+      const amount = Number(body.amount);
+      const methodPay = body.method === 'NAGAD' ? 'NAGAD' : 'BKASH';
+      const trxId = String(body.trxId ?? '');
+      const result = await store.submitDeposit(uidOrRes, amount, methodPay, trxId);
+      if (!result.ok) return jsonResponse({ error: result.error }, 400);
+      const state = await store.getUserState(uidOrRes);
+      return jsonResponse({ state, record: result.record });
+    }
+
+    if (path === '/api/user/withdraw' && method === 'POST') {
+      const uidOrRes = await requireUserUid();
+      if (uidOrRes instanceof Response) return uidOrRes;
+      const body = await readJsonBody(request);
+      const result = await store.submitWithdraw(
+        uidOrRes,
+        Number(body.amount),
+        String(body.method ?? 'bKash'),
+        String(body.accountNumber ?? '')
+      );
+      if (!result.ok) return jsonResponse({ error: result.error }, 400);
+      const state = await store.getUserState(uidOrRes);
+      return jsonResponse({ state, record: result.record });
+    }
+
+    if (path === '/api/user/plans/buy' && method === 'POST') {
+      const uidOrRes = await requireUserUid();
+      if (uidOrRes instanceof Response) return uidOrRes;
+      const body = await readJsonBody(request);
+      const result = await store.buyPlan(uidOrRes, String(body.planId ?? ''));
+      if (!result.ok) return jsonResponse({ error: result.error }, 400);
+      const state = await store.getUserState(uidOrRes);
+      return jsonResponse({ state });
+    }
+
+    if (path === '/api/user/plans/claim' && method === 'POST') {
+      const uidOrRes = await requireUserUid();
+      if (uidOrRes instanceof Response) return uidOrRes;
+      const body = await readJsonBody(request);
+      const result = await store.claimDailyProfit(uidOrRes, String(body.activePlanId ?? ''));
+      if (!result.ok) return jsonResponse({ error: result.error }, 400);
+      const state = await store.getUserState(uidOrRes);
+      return jsonResponse({ state, record: result.record });
+    }
+
+    if (path === '/api/user/wallets' && method === 'POST') {
+      const uidOrRes = await requireUserUid();
+      if (uidOrRes instanceof Response) return uidOrRes;
+      const body = await readJsonBody(request);
+      if (!body.accountName || !body.accountNumber) {
+        return jsonResponse({ error: 'Account name and number are required.' }, 400);
+      }
+      const validProviders = ['bKash', 'Nagad', 'Rocket', 'Bank'];
+      const provider = validProviders.includes(String(body.provider))
+        ? (String(body.provider) as BankWallet['provider'])
+        : 'bKash';
+      await store.addWallet(uidOrRes, {
+        provider,
+        accountName: String(body.accountName),
+        accountNumber: String(body.accountNumber),
+        bankName: body.bankName ? String(body.bankName) : undefined,
+      });
+      const state = await store.getUserState(uidOrRes);
+      return jsonResponse({ state });
+    }
+
+    if (path.startsWith('/api/user/wallets/') && method === 'DELETE') {
+      const uidOrRes = await requireUserUid();
+      if (uidOrRes instanceof Response) return uidOrRes;
+      const walletId = decodeURIComponent(path.slice('/api/user/wallets/'.length));
+      await store.deleteWallet(uidOrRes, walletId);
+      const state = await store.getUserState(uidOrRes);
+      return jsonResponse({ state });
+    }
+
+    if (path === '/api/user/messages' && method === 'POST') {
+      const uidOrRes = await requireUserUid();
+      if (uidOrRes instanceof Response) return uidOrRes;
+      const body = await readJsonBody(request);
+      const text = String(body.message ?? '').trim();
+      if (!text) return jsonResponse({ error: 'Message cannot be empty.' }, 400);
+      const msg = await store.addCommunityMessage(uidOrRes, text);
+      if (!msg) return jsonResponse({ error: 'Unable to send message.' }, 403);
+      const messages = await store.getMessages();
+      return jsonResponse({ messages });
+    }
+
+    // Admin Auth Endpoints
+    if (path === '/api/admin/auth/status' && method === 'GET') {
+      const status = await store.getAdminAuthStatus();
+      const token = extractBearerOnly(request);
+      const sess = token ? await store.getSession(token) : null;
+      return jsonResponse({
+        configured: status.configured,
+        envConfigured: status.envConfigured,
+        authenticated: Boolean(sess && sess.role === 'admin'),
+      });
+    }
+
+    if (path === '/api/admin/auth/setup' && method === 'POST') {
+      const body = await readJsonBody(request);
+      const setupRes = await store.claimAdminPasscode(String(body.passcode ?? ''));
+      if (!setupRes.ok) return jsonResponse({ error: setupRes.error }, 400);
+      const token = await store.createSession('admin');
+      return jsonResponse({ ok: true, token });
+    }
+
+    if (path === '/api/admin/auth/login' && method === 'POST') {
+      const body = await readJsonBody(request);
+      const status = await store.getAdminAuthStatus();
+      if (!status.configured) {
+        return jsonResponse({ error: 'Admin passcode not set up yet.' }, 400);
+      }
+      const valid = await store.verifyAdminPasscode(String(body.passcode ?? ''));
+      if (!valid) {
+        return jsonResponse({ error: 'Invalid admin passcode.' }, 401);
+      }
+      const token = await store.createSession('admin');
+      return jsonResponse({ ok: true, token });
+    }
+
+    if (path === '/api/admin/auth/logout' && method === 'POST') {
+      const token = extractBearerOnly(request);
+      if (token) await store.deleteSession(token);
+      return jsonResponse({ ok: true });
+    }
+
+    // Protected Admin Endpoints
+    const requireAdmin = async (): Promise<Response | null> => {
+      const token = extractBearerOnly(request);
+      const sess = token ? await store.getSession(token) : null;
+      if (!sess || sess.role !== 'admin') {
+        return jsonResponse({ error: 'Admin authentication required.' }, 401);
+      }
+      return null;
+    };
+
+    if (path === '/api/admin/dashboard' && method === 'GET') {
+      const deny = await requireAdmin();
+      if (deny) return deny;
+      const q = url.searchParams.get('q') ?? '';
+      const dashboard = await store.getAdminDashboard(q);
+      return jsonResponse(dashboard);
+    }
+
+    if (path === '/api/admin/settings' && method === 'PUT') {
+      const deny = await requireAdmin();
+      if (deny) return deny;
+      const body = await readJsonBody(request);
+      const updated = await store.updateSettings(body as Partial<AppSettings>);
+      const notices = await store.getNotices();
+      return jsonResponse({ ok: true, settings: updated, notices });
+    }
+
+    if (path.startsWith('/api/admin/plans/') && method === 'PUT') {
+      const deny = await requireAdmin();
+      if (deny) return deny;
+      const planId = decodeURIComponent(path.slice('/api/admin/plans/'.length));
+      const body = await readJsonBody(request);
+      const updated = await store.updatePlan(planId, body as Partial<InvestmentPlan>);
+      if (!updated) return jsonResponse({ error: 'Plan not found.' }, 404);
+      const plans = await store.getPlans();
+      return jsonResponse({ ok: true, plan: updated, plans });
+    }
+
+    const balanceMatch = path.match(/^\/api\/admin\/users\/([^/]+)\/balance$/);
+    if (balanceMatch && method === 'POST') {
+      const deny = await requireAdmin();
+      if (deny) return deny;
+      const uid = decodeURIComponent(balanceMatch[1]).trim().toUpperCase();
+      const body = await readJsonBody(request);
+      const wallet =
+        body.wallet === 'profit' || body.wallet === 'bonus' ? body.wallet : 'main';
+      const operation = body.operation === 'deduct' ? 'deduct' : 'add';
+      const amount = Number(body.amount);
+      const note = typeof body.note === 'string' ? body.note : undefined;
+
+      const result = await store.adjustUserBalance(uid, wallet, operation, amount, note);
+      if (!result.ok) return jsonResponse({ error: result.error }, 400);
+      return jsonResponse({ ok: true, user: result.user });
+    }
+
+    const banMatch = path.match(/^\/api\/admin\/users\/([^/]+)\/ban$/);
+    if (banMatch && method === 'POST') {
+      const deny = await requireAdmin();
+      if (deny) return deny;
+      const uid = decodeURIComponent(banMatch[1]).trim().toUpperCase();
+      const body = await readJsonBody(request);
+      const result = await store.setUserBan(uid, Boolean(body.isBanned));
+      if (!result.ok) return jsonResponse({ error: result.error }, 400);
+      return jsonResponse({ ok: true, user: result.user });
+    }
+
+    const txMatch = path.match(/^\/api\/admin\/transactions\/([^/]+)$/);
+    if (txMatch && method === 'POST') {
+      const deny = await requireAdmin();
+      if (deny) return deny;
+      const txId = decodeURIComponent(txMatch[1]);
+      const body = await readJsonBody(request);
+      const action = body.action === 'reject' ? 'reject' : 'approve';
+      const result = await store.processTransaction(txId, action);
+      if (!result.ok) return jsonResponse({ error: result.error }, 400);
+      return jsonResponse({ ok: true, record: result.record });
+    }
+
+    return jsonResponse({ error: `API route not found: ${method} ${path}` }, 404);
+  } catch (err) {
+    console.error('[Nextearn Worker] API error:', err);
+    return jsonResponse(
+      {
+        error:
+          err instanceof Error && err.message
+            ? err.message
+            : 'Server error. Please try again.',
+      },
+      500
+    );
+  }
+}

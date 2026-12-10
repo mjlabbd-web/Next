@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { hashSecretWeb, verifyPbkdf2Secret } from './webCrypto';
 import type {
   ActivePlan,
   AdminStats,
@@ -175,13 +176,14 @@ const DEFAULT_MESSAGES: CommunityMessageWithUid[] = [
   },
 ];
 
-export function hashSecret(secret: string): string {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(secret, salt, 64).toString('hex');
-  return `${salt}:${derived}`;
+export async function hashSecret(secret: string): Promise<string> {
+  return hashSecretWeb(secret);
 }
 
-export function verifySecret(secret: string, storedHash: string): boolean {
+export async function verifySecret(secret: string, storedHash: string): Promise<boolean> {
+  if (storedHash.startsWith('pbkdf2:')) {
+    return verifyPbkdf2Secret(secret, storedHash);
+  }
   const parts = storedHash.split(':');
   if (parts.length !== 2) return false;
   const [salt, keyHex] = parts;
@@ -226,6 +228,13 @@ class NextearnStore {
       process.env.SUPABASE_URL?.trim() &&
         process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()
     );
+  }
+
+  public getRealtimePublicConfig(): { url: string; anonKey: string } | null {
+    const url = process.env.SUPABASE_URL?.trim();
+    const anonKey = process.env.SUPABASE_ANON_KEY?.trim();
+    if (!url || !anonKey) return null;
+    return { url, anonKey };
   }
 
   private getSupabase(): SupabaseClient {
@@ -561,7 +570,7 @@ class NextearnStore {
     if (status.configured) {
       return { ok: false, error: 'Admin passcode is already configured.' };
     }
-    const hashed = hashSecret(clean);
+    const hashed = await hashSecret(clean);
     if (this.isSupabaseEnabled()) {
       await this.getSupabase().from('nextearn_admin_config').upsert({
         id: 1,
@@ -865,104 +874,118 @@ class NextearnStore {
     }
 
     const settings = await this.getSettings();
-    const uid = `NE${Math.floor(10000 + Math.random() * 89999)}`;
-    const inviteCode = String(Math.floor(100000000 + Math.random() * 899999999));
     const referrer = payload.inviteCode
       ? await this.getStoredUserByInviteCode(payload.inviteCode)
       : null;
 
-    const newUser: StoredUser = {
-      id: uid,
-      name: payload.name?.trim() || `Member ${cleanPhone.slice(-4)}`,
-      phone: cleanPhone,
-      maskedPhone: maskPhone(cleanPhone),
-      countryCode: payload.countryCode || '+880',
-      passwordHash: hashSecret(payload.password),
-      avatar: DEFAULT_AVATAR,
-      verified: true,
-      isBanned: false,
-      status: 'Active',
-      mainBalance: settings.regBonus,
-      profitBalance: 0,
-      bonusBalance: 0,
-      investedBalance: 0,
-      rechargeBalance: 0,
-      inviteCode,
-      referredByUid: referrer ? referrer.id : null,
-      invitesCount: 0,
-      teamEarned: 0,
-      teamEarnedToday: 0,
-    };
+    const passwordHash = await hashSecret(payload.password);
 
-    const bonusRecord: TransactionRecord = {
-      id: `TXN-${Math.floor(10000 + Math.random() * 89999)}`,
-      userUid: uid,
-      userPhone: newUser.maskedPhone,
-      type: 'bonus',
-      title: 'Registration Bonus',
-      method: 'System Credit',
-      amount: settings.regBonus,
-      status: 'Completed',
-      timestamp: formatNowLabel(),
-      isCredit: true,
-    };
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const uid = `NE${Math.floor(10000 + Math.random() * 89999)}`;
+      const inviteCode = String(Math.floor(100000000 + Math.random() * 899999999));
 
-    if (this.isSupabaseEnabled()) {
-      const sb = this.getSupabase();
-      const { error } = await sb.from('nextearn_users').insert({
-        uid: newUser.id,
-        name: newUser.name,
-        phone: newUser.phone,
-        masked_phone: newUser.maskedPhone,
-        country_code: newUser.countryCode,
-        password_hash: newUser.passwordHash,
-        avatar: newUser.avatar,
+      const newUser: StoredUser = {
+        id: uid,
+        name: payload.name?.trim() || `Member ${cleanPhone.slice(-4)}`,
+        phone: cleanPhone,
+        maskedPhone: maskPhone(cleanPhone),
+        countryCode: payload.countryCode || '+880',
+        passwordHash,
+        avatar: DEFAULT_AVATAR,
         verified: true,
-        is_banned: false,
-        main_balance: newUser.mainBalance,
-        profit_balance: 0,
-        bonus_balance: 0,
-        invested_balance: 0,
-        recharge_balance: 0,
-        invite_code: newUser.inviteCode,
-        referred_by_uid: newUser.referredByUid,
-        invites_count: 0,
-        team_earned: 0,
-        team_earned_today: 0,
-      });
-      if (error) {
-        return { ok: false, error: 'Registration failed. Please try again.' };
-      }
+        isBanned: false,
+        status: 'Active',
+        mainBalance: settings.regBonus,
+        profitBalance: 0,
+        bonusBalance: 0,
+        investedBalance: 0,
+        rechargeBalance: 0,
+        inviteCode,
+        referredByUid: referrer ? referrer.id : null,
+        invitesCount: 0,
+        teamEarned: 0,
+        teamEarnedToday: 0,
+      };
 
-      await sb.from('nextearn_transactions').insert({
-        id: bonusRecord.id,
-        user_uid: uid,
-        user_phone: newUser.maskedPhone,
+      const bonusRecord: TransactionRecord = {
+        id: `TXN-${Math.floor(10000 + Math.random() * 89999)}`,
+        userUid: uid,
+        userPhone: newUser.maskedPhone,
         type: 'bonus',
-        title: bonusRecord.title,
-        method: bonusRecord.method,
-        amount: bonusRecord.amount,
+        title: 'Registration Bonus',
+        method: 'System Credit',
+        amount: settings.regBonus,
         status: 'Completed',
-        timestamp_label: bonusRecord.timestamp,
-        is_credit: true,
-      });
+        timestamp: formatNowLabel(),
+        isCredit: true,
+      };
 
-      if (referrer) {
-        await sb
-          .from('nextearn_users')
-          .update({ invites_count: referrer.invitesCount + 1 })
-          .eq('uid', referrer.id);
+      if (this.isSupabaseEnabled()) {
+        const sb = this.getSupabase();
+        const { error } = await sb.from('nextearn_users').insert({
+          uid: newUser.id,
+          name: newUser.name,
+          phone: newUser.phone,
+          masked_phone: newUser.maskedPhone,
+          country_code: newUser.countryCode,
+          password_hash: newUser.passwordHash,
+          avatar: newUser.avatar,
+          verified: true,
+          is_banned: false,
+          main_balance: newUser.mainBalance,
+          profit_balance: 0,
+          bonus_balance: 0,
+          invested_balance: 0,
+          recharge_balance: 0,
+          invite_code: newUser.inviteCode,
+          referred_by_uid: newUser.referredByUid,
+          invites_count: 0,
+          team_earned: 0,
+          team_earned_today: 0,
+        });
+        if (error) {
+          if (error.code === '23505') {
+            if (error.message.includes('phone')) {
+              return { ok: false, error: 'This phone number is already registered. Please log in.' };
+            }
+            continue;
+          }
+          return { ok: false, error: `Registration failed: ${error.message}` };
+        }
+
+        await sb.from('nextearn_transactions').insert({
+          id: bonusRecord.id,
+          user_uid: uid,
+          user_phone: newUser.maskedPhone,
+          type: 'bonus',
+          title: bonusRecord.title,
+          method: bonusRecord.method,
+          amount: bonusRecord.amount,
+          status: 'Completed',
+          timestamp_label: bonusRecord.timestamp,
+          is_credit: true,
+        });
+
+        if (referrer) {
+          await sb
+            .from('nextearn_users')
+            .update({ invites_count: referrer.invitesCount + 1 })
+            .eq('uid', referrer.id);
+        }
+
+        return { ok: true, user: toPublicUser(newUser) };
       }
-    } else {
+
       this.localDb.users.unshift(newUser);
       this.localDb.transactions.unshift(bonusRecord);
       if (referrer) {
         referrer.invitesCount += 1;
       }
       this.saveLocalDb();
+      return { ok: true, user: toPublicUser(newUser) };
     }
 
-    return { ok: true, user: toPublicUser(newUser) };
+    return { ok: false, error: 'Registration failed. Please try again.' };
   }
 
   public async loginUser(
@@ -981,7 +1004,8 @@ class NextearnStore {
         error: 'Your account has been suspended by administration.',
       };
     }
-    if (!verifySecret(password, user.passwordHash)) {
+    const valid = await verifySecret(password, user.passwordHash);
+    if (!valid) {
       return { ok: false, error: 'Invalid phone number or password.' };
     }
     return { ok: true, user: toPublicUser(user) };

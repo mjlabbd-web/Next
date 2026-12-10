@@ -32,6 +32,7 @@ import type {
   UserAccount,
 } from '../types';
 import { NexasLogo } from '../components/BrandLogo';
+import { fetchRealtimeConfig, subscribeSupabaseRealtime } from '../lib/realtime';
 
 type AdminTab = 'overview' | 'users' | 'settings' | 'transactions' | 'plans' | 'sql';
 
@@ -106,6 +107,7 @@ export function AdminPage() {
   const [searchUid, setSearchUid] = useState('');
   const [txFilter, setTxFilter] = useState<'all' | 'pending' | 'deposit' | 'withdraw'>('all');
   const [wsConnected, setWsConnected] = useState(false);
+  const [supabaseLive, setSupabaseLive] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   // Selected user balance modal state
@@ -187,37 +189,77 @@ export function AdminPage() {
     }
   }, [authStatus.authenticated, token, fetchDashboard, searchUid]);
 
-  // Real-time WebSocket connection for Admin Panel
+  // Real-time WebSocket + Supabase Realtime connection for Admin Panel
   useEffect(() => {
     if (!authStatus.authenticated || !token) return;
 
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
-    wsRef.current = ws;
+    let ws: WebSocket | null = null;
+    try {
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      wsRef.current = ws;
 
-    ws.onopen = () => {
-      setWsConnected(true);
-      ws.send(JSON.stringify({ type: 'auth_admin', token }));
-    };
+      ws.onopen = () => {
+        setWsConnected(true);
+        ws?.send(JSON.stringify({ type: 'auth_admin', token }));
+      };
 
-    ws.onmessage = (evt) => {
-      try {
-        const msg = JSON.parse(evt.data) as { type?: string };
-        if (msg.type === 'admin:refresh' || msg.type === 'settings:updated' || msg.type === 'plans:updated') {
-          void fetchDashboard();
+      ws.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(evt.data) as { type?: string };
+          if (
+            msg.type === 'admin:refresh' ||
+            msg.type === 'settings:updated' ||
+            msg.type === 'plans:updated'
+          ) {
+            void fetchDashboard();
+          }
+        } catch {
+          // ignore
         }
-      } catch {
-        // ignore
-      }
+      };
+
+      ws.onerror = () => {
+        setWsConnected(false);
+      };
+
+      ws.onclose = () => {
+        setWsConnected(false);
+      };
+    } catch {
+      ws = null;
+    }
+
+    let cancelled = false;
+    let cleanupSupabase: (() => void) | null = null;
+    let debounceTimer: number | null = null;
+
+    const scheduleRefresh = () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => {
+        void fetchDashboard();
+      }, 220);
     };
 
-    ws.onclose = () => {
-      setWsConnected(false);
-    };
+    void fetchRealtimeConfig().then((cfg) => {
+      if (cancelled || !cfg) return;
+      cleanupSupabase = subscribeSupabaseRealtime(cfg, 'admin-live-sync', {
+        onAnyChange: scheduleRefresh,
+        onStatusChange: (connected) => {
+          if (!cancelled) setSupabaseLive(connected);
+        },
+      });
+    });
 
     return () => {
-      ws.close();
+      cancelled = true;
+      if (debounceTimer) window.clearTimeout(debounceTimer);
+      cleanupSupabase?.();
+      if (ws) {
+        ws.close();
+      }
       wsRef.current = null;
+      setSupabaseLive(false);
     };
   }, [authStatus.authenticated, token, fetchDashboard]);
 
@@ -236,9 +278,14 @@ export function AdminPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ passcode: passcodeInput }),
       });
-      const data = await res.json();
+      const text = await res.text();
+      const data = text ? (JSON.parse(text) as { token?: string; error?: string }) : {};
       if (!res.ok) {
-        setAuthError(data.error || 'Authentication failed.');
+        setAuthError(data.error || `Server error (${res.status}).`);
+        return;
+      }
+      if (!data.token) {
+        setAuthError('Invalid server response.');
         return;
       }
       setToken(data.token);
@@ -509,8 +556,12 @@ export function AdminPage() {
                   Nextearn Admin Control
                 </h1>
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 text-[#15df82] text-[10.5px] font-bold">
-                  <span className={`w-1.5 h-1.5 rounded-full ${wsConnected ? 'bg-[#15df82] animate-pulse' : 'bg-amber-400'}`} />
-                  {wsConnected ? 'LIVE SYNC' : 'CONNECTING'}
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      wsConnected || supabaseLive ? 'bg-[#15df82] animate-pulse' : 'bg-amber-400'
+                    }`}
+                  />
+                  {wsConnected || supabaseLive ? 'LIVE SYNC' : 'CONNECTING'}
                 </span>
               </div>
               <p className="text-[11px] text-slate-400">

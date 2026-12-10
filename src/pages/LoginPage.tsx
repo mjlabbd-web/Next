@@ -16,6 +16,7 @@ interface LoginPageProps {
   lang: Language;
   externalError?: string;
   loading?: boolean;
+  onClearError?: () => void;
   onLogin: (payload: {
     phone: string;
     countryCode: string;
@@ -33,6 +34,7 @@ export function LoginPage({
   lang,
   externalError,
   loading = false,
+  onClearError,
   onLogin,
 }: LoginPageProps) {
   const t = getCopy(lang);
@@ -284,6 +286,7 @@ export function LoginPage({
                 const nextMode = !isSignup;
                 setIsSignup(nextMode);
                 setError('');
+                onClearError?.();
                 if (nextMode) {
                   refreshOtp();
                 }

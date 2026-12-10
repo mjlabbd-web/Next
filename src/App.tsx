@@ -43,6 +43,7 @@ import { TeamPage } from './pages/TeamPage';
 import { DepositPage } from './pages/DepositPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { AdminPage } from './pages/AdminPage';
+import { fetchRealtimeConfig, subscribeSupabaseRealtime } from './lib/realtime';
 import {
   AddBankView,
   CommunityView,
@@ -93,7 +94,12 @@ function loadSavedLang(): Language {
 
 async function parseJsonSafe(res: Response): Promise<Record<string, unknown>> {
   const text = await res.text();
-  if (!text) return {};
+  if (!text) {
+    if (!res.ok) {
+      return { error: `Server error (${res.status}). Please try again.` };
+    }
+    return {};
+  }
   try {
     return JSON.parse(text) as Record<string, unknown>;
   } catch {
@@ -224,69 +230,120 @@ function UserApp() {
     };
   }, [applyServerState]);
 
-  // Real-time WebSocket sync from server & Admin Panel
+  const refreshUserState = useCallback(async () => {
+    if (!token) return;
+    try {
+      const res = await fetch('/api/user/state', {
+        method: 'GET',
+        credentials: 'include',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return;
+      const data = await parseJsonSafe(res);
+      if (data.state) {
+        applyServerState(data.state as Parameters<typeof applyServerState>[0]);
+      }
+    } catch {
+      // ignore transient network errors
+    }
+  }, [token, applyServerState]);
+
+  // Real-time WebSocket + Supabase Realtime sync from server & Admin Panel
   useEffect(() => {
     if (!state.isAuthenticated || !token) return;
 
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
-    wsRef.current = ws;
+    let ws: WebSocket | null = null;
+    try {
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      wsRef.current = ws;
 
-    ws.onopen = () => {
-      ws.send(JSON.stringify({ type: 'auth', token }));
-    };
+      ws.onopen = () => {
+        ws?.send(JSON.stringify({ type: 'auth', token }));
+      };
 
-    ws.onmessage = (evt) => {
-      try {
-        const msg = JSON.parse(evt.data) as {
-          type?: string;
-          state?: {
-            user: UserAccount;
-            activePlans: ActivePlan[];
-            records: TransactionRecord[];
-            wallets: BankWallet[];
-            plans: InvestmentPlan[];
-            settings: AppSettings;
-            notices: NoticeItem[];
-            messages: CommunityMessage[];
+      ws.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(evt.data) as {
+            type?: string;
+            state?: {
+              user: UserAccount;
+              activePlans: ActivePlan[];
+              records: TransactionRecord[];
+              wallets: BankWallet[];
+              plans: InvestmentPlan[];
+              settings: AppSettings;
+              notices: NoticeItem[];
+              messages: CommunityMessage[];
+              liveActivity?: LiveActivityEntry[];
+            };
+            settings?: AppSettings;
+            plans?: InvestmentPlan[];
+            notices?: NoticeItem[];
+            messages?: CommunityMessage[];
+            activity?: LiveActivityEntry;
             liveActivity?: LiveActivityEntry[];
           };
-          settings?: AppSettings;
-          plans?: InvestmentPlan[];
-          notices?: NoticeItem[];
-          messages?: CommunityMessage[];
-          activity?: LiveActivityEntry;
-          liveActivity?: LiveActivityEntry[];
-        };
 
-        if (msg.type === 'user:state' && msg.state) {
-          applyServerState(msg.state);
-        } else if (msg.type === 'settings:updated' && msg.settings) {
-          setState((prev) => ({ ...prev, settings: msg.settings! }));
-        } else if (msg.type === 'plans:updated' && msg.plans) {
-          setState((prev) => ({ ...prev, plans: msg.plans! }));
-        } else if (msg.type === 'notices:updated' && msg.notices) {
-          setState((prev) => ({ ...prev, notices: msg.notices! }));
-        } else if (msg.type === 'messages:updated' && msg.messages) {
-          setState((prev) => ({ ...prev, messages: msg.messages! }));
-        } else if (msg.type === 'activity:created' && msg.activity) {
-          setState((prev) => ({
-            ...prev,
-            liveActivity: [msg.activity!, ...prev.liveActivity].slice(0, 12),
-          }));
-        } else if (msg.type === 'activity:sync' && msg.liveActivity) {
-          setState((prev) => ({ ...prev, liveActivity: msg.liveActivity! }));
+          if (msg.type === 'user:state' && msg.state) {
+            applyServerState(msg.state);
+          } else if (msg.type === 'settings:updated' && msg.settings) {
+            setState((prev) => ({ ...prev, settings: msg.settings! }));
+          } else if (msg.type === 'plans:updated' && msg.plans) {
+            setState((prev) => ({ ...prev, plans: msg.plans! }));
+          } else if (msg.type === 'notices:updated' && msg.notices) {
+            setState((prev) => ({ ...prev, notices: msg.notices! }));
+          } else if (msg.type === 'messages:updated' && msg.messages) {
+            setState((prev) => ({ ...prev, messages: msg.messages! }));
+          } else if (msg.type === 'activity:created' && msg.activity) {
+            setState((prev) => ({
+              ...prev,
+              liveActivity: [msg.activity!, ...prev.liveActivity].slice(0, 12),
+            }));
+          } else if (msg.type === 'activity:sync' && msg.liveActivity) {
+            setState((prev) => ({ ...prev, liveActivity: msg.liveActivity! }));
+          }
+        } catch {
+          // ignore malformed frames
         }
-      } catch {
-        // ignore malformed frames
-      }
+      };
+
+      ws.onerror = () => {
+        // Ignore WebSocket errors when running on serverless Workers
+      };
+    } catch {
+      ws = null;
+    }
+
+    let cancelled = false;
+    let cleanupSupabase: (() => void) | null = null;
+    let debounceTimer: number | null = null;
+
+    const scheduleRefresh = () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => {
+        void refreshUserState();
+      }, 220);
     };
+
+    void fetchRealtimeConfig().then((cfg) => {
+      if (cancelled || !cfg) return;
+      cleanupSupabase = subscribeSupabaseRealtime(cfg, `user-sync-${state.user.id}`, {
+        userUid: state.user.id,
+        onAnyChange: scheduleRefresh,
+      });
+    });
 
     return () => {
-      ws.close();
+      cancelled = true;
+      if (debounceTimer) window.clearTimeout(debounceTimer);
+      cleanupSupabase?.();
+      if (ws) {
+        ws.close();
+      }
       wsRef.current = null;
     };
-  }, [state.isAuthenticated, token, applyServerState]);
+  }, [state.isAuthenticated, state.user.id, token, applyServerState, refreshUserState]);
 
   const handleNavigate = (page: AppPage) => {
     setActivePage(page);
@@ -586,6 +643,7 @@ function UserApp() {
         lang={lang}
         externalError={authError}
         loading={authLoading}
+        onClearError={() => setAuthError('')}
         onLogin={handleLogin}
       />
     );
