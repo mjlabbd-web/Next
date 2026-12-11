@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   ChevronDown,
   Eye,
@@ -30,6 +30,29 @@ function generateOtpCode(): string {
   return String(Math.floor(1000 + Math.random() * 9000));
 }
 
+function readInitialReferral(): { isRegister: boolean; code: string } {
+  if (typeof window === 'undefined') {
+    return { isRegister: false, code: '' };
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const urlCode =
+      params.get('inviteCode') || params.get('ref') || params.get('code') || '';
+    const storedCode = sessionStorage.getItem('nextearn_pending_invite') || '';
+    const resolved = (urlCode || storedCode).trim();
+    if (resolved) {
+      sessionStorage.setItem('nextearn_pending_invite', resolved);
+      return { isRegister: true, code: resolved };
+    }
+    if (window.location.pathname.startsWith('/register')) {
+      return { isRegister: true, code: '' };
+    }
+  } catch {
+    // ignore URL parsing errors
+  }
+  return { isRegister: false, code: '' };
+}
+
 export function LoginPage({
   lang,
   externalError,
@@ -38,36 +61,18 @@ export function LoginPage({
   onLogin,
 }: LoginPageProps) {
   const t = getCopy(lang);
-  const [isSignup, setIsSignup] = useState(false);
+  const [initialReferral] = useState(readInitialReferral);
+  const [isSignup, setIsSignup] = useState(initialReferral.isRegister);
   const [countryCode, setCountryCode] = useState('+880');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [inviteCode, setInviteCode] = useState('');
+  const [inviteCode, setInviteCode] = useState(initialReferral.code);
   const [otpCode, setOtpCode] = useState<string>(() => generateOtpCode());
   const [otpInput, setOtpInput] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [error, setError] = useState('');
-
-  useEffect(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const urlCode =
-        params.get('inviteCode') || params.get('ref') || params.get('code') || '';
-      const storedCode = sessionStorage.getItem('nextearn_pending_invite') || '';
-      const resolved = (urlCode || storedCode).trim();
-      if (resolved) {
-        setInviteCode(resolved);
-        setIsSignup(true);
-        sessionStorage.setItem('nextearn_pending_invite', resolved);
-      } else if (window.location.pathname.startsWith('/register')) {
-        setIsSignup(true);
-      }
-    } catch {
-      // ignore URL parsing errors
-    }
-  }, []);
 
   const refreshOtp = () => {
     setOtpCode(generateOtpCode());

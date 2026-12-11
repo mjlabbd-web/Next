@@ -17,7 +17,15 @@ export default {
     }
 
     if (env.ASSETS) {
-      return env.ASSETS.fetch(request);
+      const assetResponse = await env.ASSETS.fetch(request);
+      if (
+        assetResponse.status === 404 &&
+        request.method === 'GET' &&
+        !url.pathname.includes('.')
+      ) {
+        return env.ASSETS.fetch(new Request(new URL('/', url.origin), request));
+      }
+      return assetResponse;
     }
 
     return new Response('Static assets binding not configured.', { status: 404 });

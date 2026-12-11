@@ -24,41 +24,55 @@ export function TeamPage({ user, lang, onNavigate, onShowToast }: TeamPageProps)
   const t = getCopy(lang);
   const [copied, setCopied] = useState(false);
   const siteOrigin =
-    typeof window !== 'undefined' && window.location?.origin
+    typeof window !== 'undefined' &&
+    window.location?.origin &&
+    /^https?:\/\//i.test(window.location.origin)
       ? window.location.origin
       : 'https://nextearn.click';
   const inviteUrl = `${siteOrigin}/register?inviteCode=${encodeURIComponent(user.inviteCode)}`;
 
   const handleCopy = async () => {
     let copiedOk = false;
-    try {
-      await navigator.clipboard.writeText(inviteUrl);
-      copiedOk = true;
-    } catch {
-      // fallback below
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(inviteUrl);
+        copiedOk = true;
+      } catch {
+        // fallback below
+      }
     }
     if (!copiedOk && typeof document !== 'undefined') {
       try {
         const ta = document.createElement('textarea');
         ta.value = inviteUrl;
         ta.setAttribute('readonly', '');
-        ta.className = 'fixed -left-[9999px] top-0 opacity-0';
+        ta.setAttribute('data-allow-copy', 'true');
+        ta.className = 'fixed left-0 top-0 w-px h-px opacity-0';
         document.body.appendChild(ta);
+        ta.focus({ preventScroll: true });
         ta.select();
         ta.setSelectionRange(0, inviteUrl.length);
-        document.execCommand('copy');
+        copiedOk = document.execCommand('copy');
         document.body.removeChild(ta);
       } catch {
-        // ignore
+        copiedOk = false;
       }
     }
-    setCopied(true);
-    onShowToast(
-      lang === 'bn'
-        ? 'ইনভাইট লিংক কপি হয়েছে!'
-        : 'Invite link copied to clipboard!'
-    );
-    setTimeout(() => setCopied(false), 1800);
+    if (copiedOk) {
+      setCopied(true);
+      onShowToast(
+        lang === 'bn'
+          ? 'ইনভাইট লিংক কপি হয়েছে!'
+          : 'Invite link copied to clipboard!'
+      );
+      setTimeout(() => setCopied(false), 1800);
+    } else {
+      onShowToast(
+        lang === 'bn'
+          ? 'কপি করা যায়নি — অনুগ্রহ করে শেয়ার বাটন ব্যবহার করুন।'
+          : 'Copy blocked by browser — please use the Share button.'
+      );
+    }
   };
 
   const handleShare = async () => {

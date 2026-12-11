@@ -201,7 +201,7 @@ function UserApp() {
   // Check existing HttpOnly cookie session on initial load (no demo auto-login)
   useEffect(() => {
     let cancelled = false;
-    let isExplicitRegisterUrl = false;
+    let shouldOpenRegister = false;
     try {
       const params = new URLSearchParams(window.location.search);
       const urlCode =
@@ -209,7 +209,8 @@ function UserApp() {
       if (urlCode.trim()) {
         sessionStorage.setItem('nextearn_pending_invite', urlCode.trim());
       }
-      isExplicitRegisterUrl = window.location.pathname.startsWith('/register');
+      shouldOpenRegister =
+        Boolean(urlCode.trim()) || window.location.pathname.startsWith('/register');
     } catch {
       // ignore URL parsing errors
     }
@@ -230,7 +231,7 @@ function UserApp() {
               data.state as Parameters<typeof applyServerState>[0],
               String(data.token)
             );
-            if (isExplicitRegisterUrl) {
+            if (shouldOpenRegister) {
               setActivePage('login');
             } else {
               setActivePage('home');
@@ -391,15 +392,18 @@ function UserApp() {
 
   // Prevent manual text/number selection and copying across user site pages
   useEffect(() => {
-    const isEditable = (target: EventTarget | null): boolean => {
+    const isCopyAllowed = (target: EventTarget | null): boolean => {
       const el = target as HTMLElement | null;
       if (!el) return false;
       const tag = el.tagName;
-      return tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable) {
+        return true;
+      }
+      return Boolean(el.closest?.('[data-allow-copy="true"]'));
     };
 
     const preventCopyAction = (e: Event) => {
-      if (isEditable(e.target)) return;
+      if (isCopyAllowed(e.target)) return;
       e.preventDefault();
     };
 
