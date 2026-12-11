@@ -5,8 +5,10 @@ import {
   Building2,
   CheckCircle2,
   Download,
+  Headset,
   LogOut,
   ShieldCheck,
+  WifiOff,
   X,
 } from 'lucide-react';
 import {
@@ -36,6 +38,8 @@ import {
 } from './data/mockData';
 import { getCopy } from './i18n';
 import { BottomNav } from './components/BottomNav';
+import { NexasLogo } from './components/BrandLogo';
+import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 import { LoginPage } from './pages/LoginPage';
 import { HomePage } from './pages/HomePage';
 import { PlanPage } from './pages/PlanPage';
@@ -139,6 +143,7 @@ function UserApp() {
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [noticesModalOpen, setNoticesModalOpen] = useState(false);
+  const [welcomeNotificationOpen, setWelcomeNotificationOpen] = useState(false);
   const [companyModalOpen, setCompanyModalOpen] = useState(false);
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
   const [depositDraft, setDepositDraft] = useState<{
@@ -149,6 +154,8 @@ function UserApp() {
 
   const wsRef = useRef<WebSocket | null>(null);
   const t = getCopy(lang);
+  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const isOnline = useOnlineStatus();
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -211,6 +218,7 @@ function UserApp() {
               String(data.token)
             );
             setActivePage('home');
+            setWelcomeNotificationOpen(true);
             return;
           }
         }
@@ -440,6 +448,7 @@ function UserApp() {
       const nextState = data.state as Parameters<typeof applyServerState>[0];
       applyServerState(nextState, String(data.token));
       setActivePage('home');
+      setWelcomeNotificationOpen(true);
       showToast(
         payload.isSignup
           ? `Registration successful! ৳${nextState.settings.regBonus} bonus credited.`
@@ -732,6 +741,60 @@ function UserApp() {
     );
   }
 
+  const toSafeTelegramUrl = (rawValue: string | undefined, fallback: string) => {
+    const trimmed = (rawValue || '').trim();
+    if (!trimmed) return fallback;
+    const normalized = trimmed.startsWith('@')
+      ? `https://t.me/${trimmed.slice(1)}`
+      : /^t\.me\//i.test(trimmed)
+      ? `https://${trimmed}`
+      : trimmed;
+    try {
+      const parsed = new URL(normalized);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.toString();
+      }
+    } catch {
+      // ignore invalid URL
+    }
+    return fallback;
+  };
+
+  const handleAppDownloadClick = async () => {
+    if (isInstalled) {
+      showToast(
+        lang === 'bn'
+          ? 'Nextearn অ্যাপ ইতিমধ্যে ইনস্টল করা আছে!'
+          : 'Nextearn App is already installed!'
+      );
+      return;
+    }
+    if (isInstallable) {
+      const outcome = await install();
+      if (outcome === 'accepted') {
+        showToast(
+          lang === 'bn'
+            ? 'Nextearn অ্যাপ নিরাপদভাবে ইনস্টল হয়েছে!'
+            : 'Nextearn App installed safely!'
+        );
+        return;
+      }
+      if (outcome === 'dismissed') {
+        return;
+      }
+    }
+    setDownloadModalOpen(true);
+  };
+
+  const welcomeTelegramHref = toSafeTelegramUrl(
+    state.settings.telegramUrl,
+    'https://t.me/NextearnOfficial'
+  );
+  const welcomeSupportHref = toSafeTelegramUrl(
+    state.settings.supportUrl || state.settings.supportHandle,
+    'https://t.me/NextearnSupport'
+  );
+
   const isStandaloneGateway = activePage === 'deposit-gateway';
 
   return (
@@ -748,6 +811,7 @@ function UserApp() {
             onChangeLanguage={handleChangeLanguage}
             onNavigate={handleNavigate}
             onOpenNotices={handleOpenNotices}
+            onAppDownload={() => void handleAppDownloadClick()}
             onShowToast={showToast}
           />
         )}
@@ -782,7 +846,7 @@ function UserApp() {
             lang={lang}
             onNavigate={handleNavigate}
             onOpenCompanyProfile={() => setCompanyModalOpen(true)}
-            onOpenAppDownload={() => setDownloadModalOpen(true)}
+            onOpenAppDownload={() => void handleAppDownloadClick()}
             onLogout={handleLogout}
             onShowToast={showToast}
           />
@@ -951,16 +1015,111 @@ function UserApp() {
         </div>
       )}
 
-      {/* App Download Modal */}
+      {/* Welcome Telegram Group & Support Notification Modal (Login / Signup / Refresh) */}
+      {welcomeNotificationOpen && !isStandaloneGateway && (
+        <div className="fixed inset-0 z-[75] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-[360px] rounded-[28px] p-6 shadow-2xl relative">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <NexasLogo className="w-10 h-10 shrink-0" />
+                <div>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-[#067b48] border border-emerald-200 text-[10.5px] font-extrabold tracking-wide">
+                    Nextearn.click
+                  </span>
+                  <div className="text-[11.5px] font-semibold text-slate-500 mt-0.5">
+                    Nextearn.click Official Community
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setWelcomeNotificationOpen(false)}
+                aria-label="Close"
+                className="w-8 h-8 rounded-full hover:bg-slate-100 text-slate-500 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <h3 className="text-[20px] font-extrabold text-[#0f172a] leading-snug mt-3">
+              {lang === 'bn'
+                ? 'টেলিগ্রাম গ্রুপ ও সাপোর্টে যুক্ত হোন'
+                : 'Join Telegram Group & Support'}
+            </h3>
+
+            <div className="mt-3.5 bg-[#f1f5f9] rounded-2xl p-4 text-[13px] text-slate-700 leading-relaxed space-y-1">
+              <div className="font-bold text-slate-900">
+                সর্বনিম্ন ডিপোজিট ৬০০ টাকা
+              </div>
+              <div className="font-bold text-slate-900">
+                সর্বনিম্ন উত্তোলন ১৬০ টাকা
+              </div>
+              <div className="font-bold text-[#067b48]">
+                রেফার কমিশন ২১% ৩% ১%
+              </div>
+              <p className="pt-1.5 text-[12.5px] text-slate-600 font-medium">
+                ডিপোজিট উত্তোলন ২৪ ঘণ্টা চালু থাকবে। যেকোনো সহায়তা ও সমস্যার সমাধানের জন্য কাস্টমার সার্ভিস ও গ্রুপে জয়েন করুন।
+              </p>
+            </div>
+
+            <div className="mt-5 space-y-2.5">
+              <a
+                href={welcomeTelegramHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full h-[46px] rounded-full bg-gradient-to-r from-[#2563eb] to-[#0ea5e9] hover:brightness-105 text-white font-bold text-[14px] flex items-center justify-center gap-2 shadow-md shadow-sky-500/25 transition-all cursor-pointer"
+              >
+                <span>
+                  {lang === 'bn'
+                    ? 'অফিসিয়াল টেলিগ্রাম গ্রুপে যোগ দিন'
+                    : 'Join Official Telegram Group'}
+                </span>
+              </a>
+
+              <a
+                href={welcomeSupportHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full h-[46px] rounded-full bg-[#091224] hover:bg-[#0f1d38] text-white font-bold text-[14px] flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer"
+              >
+                <Headset className="w-4 h-4 text-[#15df82]" />
+                <span>
+                  {lang === 'bn'
+                    ? 'টেলিগ্রাম সাপোর্ট ডেস্ক'
+                    : 'Telegram Support Desk'}
+                </span>
+              </a>
+
+              <button
+                type="button"
+                onClick={() => setWelcomeNotificationOpen(false)}
+                className="w-full h-[44px] rounded-full bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 font-bold text-[13.5px] flex items-center justify-center transition-colors cursor-pointer"
+              >
+                {lang === 'bn' ? 'ড্যাশবোর্ডে প্রবেশ করুন' : 'Enter Dashboard'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Zero-Permission Safe App Download Modal */}
       {downloadModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div className="fixed inset-0 z-[78] bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl">
             <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
-                <Download className="w-5 h-5 text-[#0073e6]" />
-                <h3 className="text-[17px] font-bold text-slate-900">
-                  {t.appDownload}
-                </h3>
+              <div className="flex items-center gap-2.5">
+                <NexasLogo className="w-9 h-9" />
+                <div>
+                  <h3 className="text-[17px] font-bold text-slate-900 leading-tight">
+                    {t.appDownload}
+                  </h3>
+                  <span className="text-[11px] font-semibold text-[#067b48]">
+                    {lang === 'bn'
+                      ? '১০০% নিরাপদ · কোনো অনুমতি বা ওয়ার্নিং ছাড়াই'
+                      : '100% Safe · Zero Permissions & No Warnings'}
+                  </span>
+                </div>
               </div>
               <button
                 onClick={() => setDownloadModalOpen(false)}
@@ -969,29 +1128,77 @@ function UserApp() {
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <p className="text-[13.5px] text-slate-600 leading-relaxed mb-4">
-              {t.appDownloadDesc}
-            </p>
+
+            <div className="bg-[#f1f5f9] rounded-2xl p-4 text-[13px] text-slate-700 leading-relaxed space-y-2 mb-4">
+              <div className="flex items-center gap-2 font-bold text-[#067b48]">
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                <span>
+                  {lang === 'bn'
+                    ? 'কোনো ঝুঁকিপূর্ণ APK বা Allow চাওয়া ছাড়াই সরাসরি ইনস্টল করুন'
+                    : 'Direct browser install without APK warnings or extra permissions'}
+                </span>
+              </div>
+              {isIOS ? (
+                <p className="text-[12.5px] text-slate-600">
+                  {lang === 'bn'
+                    ? '১. Safari ব্রাউজারের নিচে Share (শেয়ার) আইকনে ট্যাপ করুন। ২. "Add to Home Screen"-এ ট্যাপ করে ইনস্টল করুন।'
+                    : '1. Tap the Share button in Safari. 2. Tap "Add to Home Screen" to install instantly.'}
+                </p>
+              ) : (
+                <p className="text-[12.5px] text-slate-600">
+                  {lang === 'bn'
+                    ? '১. নিচের বাটনে ট্যাপ করুন অথবা Chrome মেনু (⋮) থেকে "Install app" / "Add to Home screen" সিলেক্ট করুন—কোনো ওয়ার্নিং ছাড়াই সরাসরি অ্যাপ ওপেন হবে।'
+                    : '1. Tap Install below or open Chrome Menu (⋮) and tap "Install app" — it installs and opens safely with zero warnings.'}
+                </p>
+              )}
+            </div>
+
             <button
-              onClick={() => {
-                setDownloadModalOpen(false);
-                showToast(
-                  lang === 'bn'
-                    ? `${t.brandName} ওয়েব অ্যাপ ইনস্টল করার জন্য প্রস্তুত!`
-                    : `${t.brandName} Web App is ready to install via browser menu!`
-                );
+              type="button"
+              onClick={async () => {
+                if (isInstallable) {
+                  const res = await install();
+                  setDownloadModalOpen(false);
+                  if (res === 'accepted') {
+                    showToast(
+                      lang === 'bn'
+                        ? 'Nextearn অ্যাপ সফলভাবে ইনস্টল হয়েছে!'
+                        : 'Nextearn App installed safely!'
+                    );
+                  }
+                } else {
+                  setDownloadModalOpen(false);
+                  showToast(
+                    lang === 'bn'
+                      ? 'ব্রাউজার মেনু (⋮) থেকে "Install app" সিলেক্ট করলেই ইনস্টল হয়ে যাবে!'
+                      : 'Tap "Install app" from your browser menu to add Nextearn!'
+                  );
+                }
               }}
-              className="w-full h-[46px] rounded-full bg-gradient-to-r from-[#0073e6] to-[#00a8ff] text-white font-bold text-[14px] shadow-md cursor-pointer"
+              className="w-full h-[46px] rounded-full bg-gradient-to-r from-[#041013] via-[#067b48] to-[#16c465] text-white font-bold text-[14px] shadow-md flex items-center justify-center gap-2 cursor-pointer"
             >
-              {t.installNow}
+              <Download className="w-4 h-4" />
+              <span>{t.installNow}</span>
             </button>
           </div>
         </div>
       )}
 
+      {/* Offline Connectivity Banner */}
+      {!isOnline && (
+        <div className="fixed bottom-20 lg:bottom-5 left-4 z-[65] flex items-center gap-2 rounded-full bg-[#041013] border border-amber-400/50 px-3.5 py-2 text-[12px] font-semibold text-amber-300 shadow-lg">
+          <WifiOff className="w-3.5 h-3.5 shrink-0" />
+          <span>
+            {lang === 'bn'
+              ? 'অফলাইন মোড — ক্যাশড ডেটা দেখানো হচ্ছে'
+              : 'Offline Mode — Cached data active'}
+          </span>
+        </div>
+      )}
+
       {/* Toast Notification */}
       {toast && (
-        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-[60] bg-[#041013] text-white px-4 py-2.5 rounded-full shadow-xl border border-emerald-500/30 flex items-center gap-2 text-[13px] font-semibold whitespace-nowrap">
+        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-[85] bg-[#041013] text-white px-4 py-2.5 rounded-full shadow-xl border border-emerald-500/30 flex items-center gap-2 text-[13px] font-semibold whitespace-nowrap">
           <CheckCircle2 className="w-4 h-4 text-[#15df82] shrink-0" />
           <span>{toast}</span>
         </div>

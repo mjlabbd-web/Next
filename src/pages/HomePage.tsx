@@ -9,6 +9,7 @@ import {
   Check,
   Copy,
   CreditCard,
+  Download,
   Eye,
   EyeOff,
   Globe,
@@ -114,6 +115,7 @@ interface HomePageProps {
   onChangeLanguage: (lang: Language) => void;
   onNavigate: (page: AppPage) => void;
   onOpenNotices: () => void;
+  onAppDownload?: () => void;
   onShowToast?: (msg: string) => void;
 }
 
@@ -127,6 +129,7 @@ export function HomePage({
   onChangeLanguage,
   onNavigate,
   onOpenNotices,
+  onAppDownload,
   onShowToast,
 }: HomePageProps) {
   const t = getCopy(lang);
@@ -413,41 +416,55 @@ export function HomePage({
 
       {/* Main Content Container */}
       <div className="max-w-5xl mx-auto px-4 sm:px-6 -mt-8 relative z-20 space-y-4">
-        {/* White Floating Quick Actions Card: ONLY Deposit, Withdraw, My Product */}
-        <div className="bg-white rounded-[20px] shadow-[0_8px_28px_rgba(15,23,42,0.08)] py-4 px-2 grid grid-cols-3 divide-x divide-slate-200/80 border border-slate-100">
+        {/* White Floating Quick Actions Card: Deposit, Withdraw, My Product, App Download */}
+        <div className="bg-white rounded-[20px] shadow-[0_8px_28px_rgba(15,23,42,0.08)] py-4 px-1.5 grid grid-cols-4 divide-x divide-slate-200/80 border border-slate-100">
           <button
             onClick={() => onNavigate('deposit')}
-            className="flex flex-col items-center justify-center gap-2 py-1 group cursor-pointer"
+            className="flex flex-col items-center justify-center gap-2 py-1 px-1 group cursor-pointer"
           >
-            <div className="w-[46px] h-[46px] rounded-[14px] bg-[#1668ff] text-white flex items-center justify-center shadow-sm shadow-blue-500/25 group-active:scale-95 transition-transform">
-              <Wallet className="w-[22px] h-[22px]" strokeWidth={2} />
+            <div className="w-[44px] h-[44px] rounded-[14px] bg-[#1668ff] text-white flex items-center justify-center shadow-sm shadow-blue-500/25 group-active:scale-95 transition-transform">
+              <Wallet className="w-[20px] h-[20px]" strokeWidth={2} />
             </div>
-            <span className="text-[12px] font-bold text-[#0f172a]">
+            <span className="text-[11px] sm:text-[12px] font-bold text-[#0f172a] text-center leading-tight">
               {t.deposit}
             </span>
           </button>
 
           <button
             onClick={() => onNavigate('withdraw')}
-            className="flex flex-col items-center justify-center gap-2 py-1 group cursor-pointer"
+            className="flex flex-col items-center justify-center gap-2 py-1 px-1 group cursor-pointer"
           >
-            <div className="w-[46px] h-[46px] rounded-[14px] bg-[#f42b4c] text-white flex items-center justify-center shadow-sm shadow-rose-500/25 group-active:scale-95 transition-transform">
-              <CreditCard className="w-[22px] h-[22px]" strokeWidth={2} />
+            <div className="w-[44px] h-[44px] rounded-[14px] bg-[#f42b4c] text-white flex items-center justify-center shadow-sm shadow-rose-500/25 group-active:scale-95 transition-transform">
+              <CreditCard className="w-[20px] h-[20px]" strokeWidth={2} />
             </div>
-            <span className="text-[12px] font-bold text-[#0f172a]">
+            <span className="text-[11px] sm:text-[12px] font-bold text-[#0f172a] text-center leading-tight">
               {t.withdraw}
             </span>
           </button>
 
           <button
             onClick={() => onNavigate('my-plan')}
-            className="flex flex-col items-center justify-center gap-2 py-1 group cursor-pointer"
+            className="flex flex-col items-center justify-center gap-2 py-1 px-1 group cursor-pointer"
           >
-            <div className="w-[46px] h-[46px] rounded-[14px] bg-[#067b48] text-white flex items-center justify-center shadow-sm shadow-emerald-600/25 group-active:scale-95 transition-transform">
-              <PackageCheck className="w-[22px] h-[22px]" strokeWidth={2} />
+            <div className="w-[44px] h-[44px] rounded-[14px] bg-[#067b48] text-white flex items-center justify-center shadow-sm shadow-emerald-600/25 group-active:scale-95 transition-transform">
+              <PackageCheck className="w-[20px] h-[20px]" strokeWidth={2} />
             </div>
-            <span className="text-[12px] font-bold text-[#0f172a]">
+            <span className="text-[11px] sm:text-[12px] font-bold text-[#0f172a] text-center leading-tight">
               {t.myProduct}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onAppDownload?.()}
+            className="flex flex-col items-center justify-center gap-2 py-1 px-1 group cursor-pointer"
+          >
+            <div className="relative w-[44px] h-[44px] rounded-[14px] bg-gradient-to-br from-[#041013] via-[#067b48] to-[#15df82] text-white flex items-center justify-center shadow-md shadow-emerald-500/35 ring-2 ring-[#15df82]/50 group-active:scale-95 transition-transform">
+              <Download className="w-[20px] h-[20px]" strokeWidth={2.3} />
+              <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-[#15df82] border-2 border-white animate-pulse" />
+            </div>
+            <span className="text-[11px] sm:text-[12px] font-extrabold text-[#067b48] text-center leading-tight">
+              {t.appDownload}
             </span>
           </button>
         </div>

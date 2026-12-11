@@ -345,8 +345,9 @@ export function DepositGatewayPage({
   const numericAmount = Number(amount) || 0;
 
   const handleCopyNumber = async () => {
+    const cleanNum = merchantNumber.replace(/-/g, '');
     try {
-      await navigator.clipboard.writeText(merchantNumber.replace(/-/g, ''));
+      await navigator.clipboard.writeText(cleanNum);
     } catch {
       // ignore
     }
@@ -354,6 +355,20 @@ export function DepositGatewayPage({
       lang === 'bn'
         ? `${methodLabel} নম্বর কপি করা হয়েছে`
         : `${methodLabel} number copied`
+    );
+  };
+
+  const handleCopyAmount = async () => {
+    const cleanAmt = String(Math.round(numericAmount));
+    try {
+      await navigator.clipboard.writeText(cleanAmt);
+    } catch {
+      // ignore
+    }
+    onShowToast(
+      lang === 'bn'
+        ? `পরিমাণ ${cleanAmt} টাকা কপি করা হয়েছে`
+        : `Amount ${cleanAmt} copied`
     );
   };
 
@@ -380,178 +395,272 @@ export function DepositGatewayPage({
     }
   };
 
+  const cleanNumber = merchantNumber.replace(/-/g, '');
+  const formattedAmount = Math.round(numericAmount).toLocaleString('en-US');
+
   return (
     <div
       className={`min-h-screen pb-10 ${
         isBkash ? 'bg-[#fdf2f7]' : 'bg-[#fff5f0]'
       }`}
     >
-      <section
-        className={`px-4 sm:px-6 pt-4 pb-12 text-white ${
+      {/* Top GoPay Cashier Header Bar */}
+      <header
+        className={`sticky top-0 z-30 text-white px-4 h-14 flex items-center justify-between shadow-sm ${
           isBkash
-            ? 'bg-gradient-to-br from-[#e2136e] via-[#cc0d5e] to-[#a8074d]'
-            : 'bg-gradient-to-br from-[#f36522] via-[#e83c17] to-[#c9191f]'
+            ? 'bg-gradient-to-r from-[#2c1223] via-[#590a32] to-[#980b4c]'
+            : 'bg-gradient-to-r from-[#2b1712] via-[#6b1f0d] to-[#b7280d]'
         }`}
       >
-        <div className="max-w-xl mx-auto">
-          <div className="flex items-center justify-between gap-2 mb-6">
-            <button
-              type="button"
-              onClick={onBack}
-              aria-label="Back to Recharge"
-              className="w-10 h-10 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-            >
-              <ArrowLeft className="w-5 h-5 text-white" />
-            </button>
-
-            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-white shadow-sm">
-              <span
-                className={`w-5 h-5 rounded-full border-2 flex items-center justify-center text-[11px] font-extrabold ${
-                  isBkash
-                    ? 'border-[#e2136e] text-[#e2136e]'
-                    : 'border-[#e83c17] text-[#e83c17]'
-                }`}
-              >
-                G
-              </span>
-              <span
-                className={`text-[14px] font-extrabold tracking-tight ${
-                  isBkash ? 'text-[#e2136e]' : 'text-[#e83c17]'
-                }`}
-              >
-                GoPay
-              </span>
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="Back to Recharge"
+            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+          >
+            <ArrowLeft className="w-4 h-4 text-white" />
+          </button>
+          <ShieldCheck className="w-5 h-5 text-[#15df82] shrink-0" />
+          <div className="min-w-0">
+            <div className="text-[14px] font-bold leading-tight text-white">
+              GoPay
             </div>
-
-            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/15 border border-white/20 text-[12.5px] font-semibold tabular-nums shrink-0">
-              <Clock className="w-3.5 h-3.5" />
-              <span>{formatCountdown(secondsLeft)}</span>
-            </div>
-          </div>
-
-          <div className="flex items-end justify-between gap-3">
-            <div>
-              <div className="text-[12px] text-white/85 font-medium tabular-nums">
-                {t.orderNumber} {orderNumber}
-              </div>
-              <div className="text-[32px] font-extrabold text-white tabular-nums leading-tight mt-1">
-                ৳{numericAmount.toFixed(2)}
-              </div>
-            </div>
-
-            <div className="text-right">
-              <div className="text-[11.5px] text-white/80">{t.paymentMethodLabel}</div>
-              <div className="text-[15px] font-bold text-white mt-0.5">
-                {methodLabel}
-              </div>
+            <div className="text-[11px] text-white/75 truncate leading-tight">
+              cashier.go-go-pay.com
             </div>
           </div>
         </div>
-      </section>
 
-      <div className="max-w-xl mx-auto px-4 sm:px-6 -mt-6 space-y-4">
-        <div className="bg-white rounded-2xl shadow-[0_6px_22px_rgba(15,23,42,0.08)] p-3.5 flex items-center justify-between gap-3 border border-white">
+        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/15 border border-white/20 text-[11.5px] font-semibold tabular-nums shrink-0">
+          <Clock className="w-3.5 h-3.5" />
+          <span>{formatCountdown(secondsLeft)}</span>
+        </div>
+      </header>
+
+      <div className="max-w-md mx-auto px-4 pt-4 space-y-3.5">
+        {/* Payment Channel Selection Strip */}
+        <div>
+          <div className="text-[13.5px] font-bold text-slate-800 mb-2">
+            {lang === 'bn' ? 'পেমেন্ট চ্যানেল' : 'Payment Channel'}
+          </div>
           <div
-            className={`w-11 h-11 rounded-xl flex items-center justify-center bg-white border p-1 shrink-0 overflow-hidden ${
-              isBkash ? 'border-[#e2136e]/25' : 'border-[#e83c17]/25'
+            className={`inline-flex items-center gap-3 bg-white rounded-xl px-3.5 py-2.5 border-[1.5px] shadow-xs min-w-[205px] ${
+              isBkash ? 'border-[#e2136e]' : 'border-[#e83c17]'
             }`}
           >
-            <img
-              src={isBkash ? BKASH_LOGO : NAGAD_LOGO}
-              alt={methodLabel}
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-contain rounded-lg"
-            />
-          </div>
-
-          <div className="flex-1 min-w-0">
-            <div className="text-[11.5px] text-slate-500">
-              {t.selectedGateway}
-            </div>
-            <div
-              className={`text-[15px] font-extrabold mt-0.5 ${
-                isBkash ? 'text-[#e2136e]' : 'text-[#e83c17]'
+            <span
+              className={`w-4 h-4 rounded-full border-[5px] bg-white shrink-0 ${
+                isBkash ? 'border-[#e2136e]' : 'border-[#e83c17]'
               }`}
-            >
-              {methodLabel}
-            </div>
-          </div>
-
-          <div
-            className={`w-11 h-11 rounded-xl flex items-center justify-center bg-white border p-1 shrink-0 overflow-hidden ${
-              isBkash ? 'border-[#e2136e]/25' : 'border-[#e83c17]/25'
-            }`}
-          >
-            <img
-              src={isBkash ? BKASH_LOGO : NAGAD_LOGO}
-              alt={methodLabel}
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-contain rounded-lg"
             />
+            <div className="w-7 h-7 rounded-md overflow-hidden border border-slate-100 bg-white flex items-center justify-center shrink-0">
+              <img
+                src={isBkash ? BKASH_LOGO : NAGAD_LOGO}
+                alt={methodLabel}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-contain"
+              />
+            </div>
+            <span className="text-[14.5px] font-bold text-slate-900">
+              {method === 'BKASH' ? 'bKash' : 'Nagad'}
+            </span>
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl shadow-[0_4px_18px_rgba(15,23,42,0.05)] p-4 sm:p-5 border border-slate-100">
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <span className="text-[13px] font-semibold text-slate-600">
-              {methodLabel} {t.merchantNumberLabel}
+        {/* Step 1 Card */}
+        <div className="bg-white rounded-2xl p-4 shadow-[0_3px_14px_rgba(15,23,42,0.06)] border border-slate-200/70">
+          <div
+            className={`text-[15px] font-extrabold ${
+              isBkash ? 'text-[#e2136e]' : 'text-[#e83c17]'
+            }`}
+          >
+            {lang === 'bn' ? 'ধাপ 1.' : 'Step 1.'}
+          </div>
+          <h2 className="text-[14.5px] font-bold text-slate-900 mt-1">
+            {lang === 'bn'
+              ? 'সুবিধাভোগী অ্যাকাউন্ট নম্বরটি কপি করুন'
+              : 'Copy the beneficiary account number'}
+          </h2>
+
+          <div className="mt-3.5 space-y-2.5 text-[14px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-500 font-medium">
+                {lang === 'bn' ? 'সংখ্যা' : 'Number'}
+              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-[17px] font-extrabold text-slate-900 tracking-wide tabular-nums font-mono-code">
+                  {cleanNumber}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopyNumber}
+                  aria-label="Copy Number"
+                  className={`w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
+                    isBkash
+                      ? 'bg-[#fdf2f7] text-[#e2136e] hover:bg-[#fce7f3]'
+                      : 'bg-[#fff5f0] text-[#e83c17] hover:bg-[#ffedd5]'
+                  }`}
+                >
+                  <Copy className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-500 font-medium">
+                {lang === 'bn' ? 'পরিমাণ' : 'Amount'}
+              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-[17px] font-extrabold text-slate-900 tabular-nums">
+                  {formattedAmount}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopyAmount}
+                  aria-label="Copy Amount"
+                  className={`w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
+                    isBkash
+                      ? 'bg-[#fdf2f7] text-[#e2136e] hover:bg-[#fce7f3]'
+                      : 'bg-[#fff5f0] text-[#e83c17] hover:bg-[#ffedd5]'
+                  }`}
+                >
+                  <Copy className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Highlighted Send Money Notice Strip */}
+          <div
+            className={`mt-3.5 rounded-lg px-3 py-2 text-center text-[11.5px] font-medium leading-relaxed ${
+              isBkash
+                ? 'bg-[#fdf2f7] text-[#9d174d] border border-[#fbcfe8]'
+                : 'bg-[#fff5f0] text-[#9a3412] border border-[#fed7aa]'
+            }`}
+          >
+            <span>
+              {lang === 'bn'
+                ? isBkash
+                  ? 'এই বিকাশ অ্যাকাউন্টে অর্থ প্রদান করতে '
+                  : 'এই নগদ অ্যাকাউন্টে অর্থ প্রদান করতে '
+                : `To pay into this ${method === 'BKASH' ? 'bKash' : 'Nagad'} account use `}
             </span>
             <span
-              className={`text-[13px] font-bold shrink-0 ${
+              className={`inline-block px-2 py-0.5 rounded font-bold text-white mx-0.5 ${
+                isBkash ? 'bg-[#e2136e]' : 'bg-[#e83c17]'
+              }`}
+            >
+              {lang === 'bn' ? 'সেন্ড মানি ৳' : 'Send Money ৳'}
+            </span>
+            <span>{lang === 'bn' ? ' ব্যবহার করুন' : ''}</span>
+          </div>
+
+          {/* 8-Action 2x4 Grid (Send Money highlighted with green checkmark) */}
+          <div className="mt-4 grid grid-cols-4 gap-2 text-center">
+            {[
+              {
+                label: lang === 'bn' ? 'সেন্ড মানি' : 'Send Money',
+                active: true,
+                color: isBkash ? 'text-[#e2136e]' : 'text-[#e83c17]',
+                bg: isBkash ? 'bg-[#fdf2f7]' : 'bg-[#fff5f0]',
+                symbol: '৳→',
+              },
+              {
+                label: lang === 'bn' ? 'মোবাইল রিচার্জ' : 'Recharge',
+                active: false,
+                color: 'text-emerald-600',
+                bg: 'bg-emerald-50',
+                symbol: '📱',
+              },
+              {
+                label: lang === 'bn' ? 'ক্যাশ আউট' : 'Cash Out',
+                active: false,
+                color: 'text-cyan-600',
+                bg: 'bg-cyan-50',
+                symbol: '💵',
+              },
+              {
+                label: lang === 'bn' ? 'পেমেন্ট' : 'Payment',
+                active: false,
+                color: 'text-amber-600',
+                bg: 'bg-amber-50',
+                symbol: '🛍️',
+              },
+              {
+                label: lang === 'bn' ? 'অ্যাড মানি' : 'Add Money',
+                active: false,
+                color: 'text-purple-600',
+                bg: 'bg-purple-50',
+                symbol: '💳',
+              },
+              {
+                label: lang === 'bn' ? 'পে বিল' : 'Pay Bill',
+                active: false,
+                color: 'text-lime-600',
+                bg: 'bg-lime-50',
+                symbol: '💡',
+              },
+              {
+                label: lang === 'bn' ? 'সেভিংস' : 'Savings',
+                active: false,
+                color: 'text-pink-600',
+                bg: 'bg-pink-50',
+                symbol: '🏦',
+              },
+              {
+                label: lang === 'bn' ? 'ডোনেশন' : 'Donation',
+                active: false,
+                color: 'text-rose-500',
+                bg: 'bg-rose-50',
+                symbol: '🤝',
+              },
+            ].map((item) => (
+              <div
+                key={item.label}
+                className={`relative rounded-xl py-2 px-1 flex flex-col items-center justify-center gap-1 ${
+                  item.active
+                    ? 'border-[1.5px] border-[#16a34a] bg-emerald-50/40'
+                    : 'bg-slate-50/60'
+                }`}
+              >
+                {item.active && (
+                  <span className="absolute -top-1.5 -left-1.5 w-5 h-5 rounded-full bg-[#16a34a] text-white flex items-center justify-center shadow">
+                    <Check className="w-3 h-3" strokeWidth={3} />
+                  </span>
+                )}
+                <div
+                  className={`w-9 h-9 rounded-full ${item.bg} ${item.color} flex items-center justify-center text-[14px] font-extrabold`}
+                >
+                  {item.symbol}
+                </div>
+                <span className="text-[10.5px] font-semibold text-slate-700 leading-tight">
+                  {item.label}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Step 2 Card + Confirm Button */}
+        <form onSubmit={handleConfirmPayment} className="space-y-3.5">
+          <div className="bg-white rounded-2xl p-4 shadow-[0_3px_14px_rgba(15,23,42,0.06)] border border-slate-200/70">
+            <div
+              className={`text-[15px] font-extrabold ${
                 isBkash ? 'text-[#e2136e]' : 'text-[#e83c17]'
               }`}
             >
-              {t.sendMoneyAction}
-            </span>
-          </div>
-
-          <div className="bg-[#f5f6f8] rounded-xl px-4 py-3 flex items-center justify-between gap-3">
-            <span className="text-[20px] sm:text-[22px] font-extrabold text-slate-900 tracking-wide tabular-nums font-mono-code">
-              {merchantNumber}
-            </span>
-            <button
-              type="button"
-              onClick={handleCopyNumber}
-              className={`px-4 h-[38px] rounded-xl text-white font-bold text-[12.5px] flex items-center gap-1.5 shadow-sm active:scale-95 transition-transform cursor-pointer shrink-0 ${
-                isBkash
-                  ? 'bg-[#d81067] hover:bg-[#c00d5b]'
-                  : 'bg-[#e83c17] hover:bg-[#c92a0f]'
-              }`}
-            >
-              <Copy className="w-3.5 h-3.5" />
-              <span>{t.copyBtn}</span>
-            </button>
-          </div>
-
-          <ol className="mt-4 space-y-2.5 text-[12.5px] text-slate-600 leading-relaxed">
-            <li>
-              <span className="font-bold text-slate-800">1.</span> {t.step1Prefix}{' '}
-              {methodLabel} {t.step1Mid}{' '}
-              <span className="font-bold text-slate-900 tabular-nums">
-                ৳{numericAmount.toFixed(2)}
-              </span>{' '}
-              {t.step1Suffix}
-            </li>
-            <li>
-              <span className="font-bold text-slate-800">2.</span> {t.step2}
-            </li>
-            <li>
-              <span className="font-bold text-slate-800">3.</span> {t.step3}
-            </li>
-          </ol>
-        </div>
-
-        <form
-          onSubmit={handleConfirmPayment}
-          className="bg-white rounded-2xl shadow-[0_4px_18px_rgba(15,23,42,0.05)] p-4 sm:p-5 border border-slate-100 space-y-4"
-        >
-          <div>
+              {lang === 'bn' ? 'ধাপ 2.' : 'Step 2.'}
+            </div>
             <label
               htmlFor="trx-id-input"
-              className="block text-[13.5px] font-bold text-slate-900 mb-2"
+              className="block text-[14px] font-bold text-slate-900 mt-1 mb-3"
             >
-              {t.trxLabel}
+              {lang === 'bn'
+                ? 'রিচার্জ সম্পূর্ণ করতে অনুগ্রহ করে লেনদেন আইডি লিখুন'
+                : 'Please enter the Transaction ID to complete recharge'}
             </label>
+
             <input
               id="trx-id-input"
               type="text"
@@ -560,8 +669,12 @@ export function DepositGatewayPage({
                 setTrxId(e.target.value);
                 setTrxError('');
               }}
-              placeholder={isBkash ? t.trxPlaceholderBkash : t.trxPlaceholderNagad}
-              className={`w-full h-[50px] px-4 rounded-xl bg-[#f5f6f8] border border-slate-200 text-[14.5px] font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none uppercase ${
+              placeholder={
+                lang === 'bn'
+                  ? '10-সংখ্যার লেনদেন আইডি'
+                  : '10-digit Transaction ID'
+              }
+              className={`w-full h-[46px] px-4 rounded-xl bg-white border border-slate-300 text-[14.5px] font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none uppercase ${
                 isBkash ? 'focus:border-[#e2136e]' : 'focus:border-[#e83c17]'
               }`}
             />
@@ -575,16 +688,36 @@ export function DepositGatewayPage({
           <button
             type="submit"
             disabled={submitting}
-            className={`w-full h-[50px] rounded-full text-white font-bold text-[15px] flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition-all cursor-pointer disabled:opacity-60 ${
+            className={`w-full h-[48px] rounded-xl text-white font-bold text-[15px] flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition-all cursor-pointer disabled:opacity-60 ${
               isBkash
                 ? 'bg-gradient-to-r from-[#e2136e] to-[#c80c5c] shadow-[#e2136e]/30'
                 : 'bg-gradient-to-r from-[#f36522] to-[#d41f1f] shadow-[#e83c17]/30'
             }`}
           >
-            <ShieldCheck className="w-5 h-5" />
-            <span>{t.confirmPaymentBtn}</span>
+            {submitting ? (
+              <Loader2 className="w-5 h-5 animate-spin" />
+            ) : (
+              <ShieldCheck className="w-5 h-5" />
+            )}
+            <span>
+              {lang === 'bn' ? 'পেমেন্ট নিশ্চিত করুন' : t.confirmPaymentBtn}
+            </span>
           </button>
         </form>
+
+        {/* Bottom Notes Box */}
+        <div className="bg-white/85 rounded-2xl p-4 border border-slate-200/70 text-[11.5px] text-slate-500 space-y-1.5 leading-relaxed">
+          <p>
+            {lang === 'bn'
+              ? `১. উপরের নম্বরে ঠিক ৳${formattedAmount} সেন্ড মানি করার পর এসএমএস বা অ্যাপ থেকে পাওয়া ট্রানজেকশন আইডি (TrxID) লিখুন।`
+              : `1. Send Money exactly ৳${formattedAmount} to the account above, then enter the Transaction ID (TrxID).`}
+          </p>
+          <p>
+            {lang === 'bn'
+              ? '২. আপনার সকল তথ্য ঠিক থাকলে ১ থেকে ৫ মিনিটের মধ্যে আপনার রিচার্জ কৃত ব্যালেন্সটি যোগ হবে।'
+              : '2. If all your details are correct, your recharged balance will be added within 1 to 5 minutes.'}
+          </p>
+        </div>
       </div>
 
       {/* Centered Green Success Notification Modal */}
