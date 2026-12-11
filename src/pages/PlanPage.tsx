@@ -65,12 +65,12 @@ export function PlanPage({ plans, user, lang, onBuyPlan, onNavigate }: PlanPageP
 
             {/* Thumbnail + Dotted Specs Table */}
             <div className="flex items-center gap-3.5">
-              <div className="w-[118px] sm:w-[136px] h-[88px] sm:h-[96px] rounded-xl overflow-hidden shrink-0 bg-slate-100 border border-slate-200/70">
+              <div className="w-[96px] sm:w-[106px] h-[124px] sm:h-[136px] rounded-xl overflow-hidden shrink-0 bg-white border border-slate-200/70">
                 <img
                   src={plan.image}
                   alt={plan.title}
                   referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-contain"
                 />
               </div>
 

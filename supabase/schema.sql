@@ -159,10 +159,13 @@ INSERT INTO public.nextearn_settings (
 INSERT INTO public.nextearn_plans (
   id, title, subtitle_bn, image, price, daily_income, cycle_days, total_income, max_limit, purchased_count, sort_order
 ) VALUES
-  ('santander-a', 'Santander A', 'দৈনিক আয় দৈনিক উত্তোলন', '/src/assets/images/plan_bank_atm_1796905141591.jpg', 500, 120, 120, 14400, 20, 0, 1),
-  ('santander-b', 'Santander B', 'দৈনিক আয় দৈনিক উত্তোলন', '/src/assets/images/plan_bank_building_1796905141906.jpg', 1950, 540, 130, 70200, 20, 0, 2),
-  ('santander-c', 'Santander C', 'দৈনিক আয় দৈনিক উত্তোলন', '/src/assets/images/plan_financial_tower_1796905141666.jpg', 5200, 1560, 140, 218400, 20, 0, 3),
-  ('santander-d', 'Santander D', 'দৈনিক আয় দৈনিক উত্তোলন', '/src/assets/images/plan_bank_atm_1796905141591.jpg', 12500, 3900, 150, 585000, 20, 0, 4)
+  ('santander-a', 'Santander A', 'দৈনিক আয় দৈনিক উত্তোলন', '/assets/plans/nextearn_plan_1.jpg', 500, 75, 260, 19500, 1, 0, 1),
+  ('santander-b', 'Santander B', 'দৈনিক আয় দৈনিক উত্তোলন', '/assets/plans/nextearn_plan_2.jpg', 1499, 225, 240, 54000, 1, 0, 2),
+  ('santander-c', 'Santander C', 'দৈনিক আয় দৈনিক উত্তোলন', '/assets/plans/nextearn_plan_3.jpg', 3499, 560, 200, 112000, 1, 0, 3),
+  ('santander-d', 'Santander D', 'দৈনিক আয় দৈনিক উত্তোলন', '/assets/plans/nextearn_plan_4.jpg', 8699, 1410, 150, 211500, 1, 0, 4),
+  ('santander-e', 'Santander E', 'দৈনিক আয় দৈনিক উত্তোলন', '/assets/plans/nextearn_plan_5.jpg', 14899, 2500, 120, 300000, 1, 0, 5),
+  ('santander-f', 'Santander F', 'দৈনিক আয় দৈনিক উত্তোলন', '/assets/plans/nextearn_plan_6.jpg', 22799, 4019, 110, 442090, 1, 0, 6),
+  ('santander-g', 'Santander G', 'দৈনিক আয় দৈনিক উত্তোলন', '/assets/plans/nextearn_plan_7.jpg', 50000, 9919, 100, 991900, 1, 0, 7)
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO public.nextearn_notices (id, title, message, date_label, unread) VALUES
