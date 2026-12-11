@@ -880,15 +880,28 @@ class NextearnStore {
   private async getStoredUserByInviteCode(code: string): Promise<StoredUser | null> {
     const clean = code.trim();
     if (!clean) return null;
+    const upper = clean.toUpperCase();
     if (this.isSupabaseEnabled()) {
-      const { data } = await this.getSupabase()
+      const sb = this.getSupabase();
+      const { data: byInvite } = await sb
         .from('nextearn_users')
         .select('*')
         .eq('invite_code', clean)
         .maybeSingle();
-      return data ? this.mapUserRow(data) : null;
+      if (byInvite) return this.mapUserRow(byInvite);
+
+      const { data: byUid } = await sb
+        .from('nextearn_users')
+        .select('*')
+        .eq('uid', upper)
+        .maybeSingle();
+      return byUid ? this.mapUserRow(byUid) : null;
     }
-    return this.localDb.users.find((u) => u.inviteCode === clean) ?? null;
+    return (
+      this.localDb.users.find(
+        (u) => u.inviteCode === clean || u.id.toUpperCase() === upper
+      ) ?? null
+    );
   }
 
   public async registerUser(payload: {
@@ -1594,10 +1607,9 @@ class NextearnStore {
       this.saveLocalDb();
     }
 
-    // 3-Level Referral Commission Credit (21% L1, 3% L2, 1% L3) when user has deposited
+    // 3-Level Referral Commission Credit (21% L1, 3% L2, 1% L3) immediately when package is purchased
     const referrerUpdates: { uid: string; activity: LiveActivityEntry }[] = [];
-    const settings = await this.getSettings();
-    if (user.rechargeBalance >= settings.minDeposit) {
+    if (plan.price > 0) {
       const tiers = [
         { level: 1, rate: COMMISSION_RATES.level1, label: 'Level 1 (21%)' },
         { level: 2, rate: COMMISSION_RATES.level2, label: 'Level 2 (3%)' },
@@ -1637,6 +1649,7 @@ class NextearnStore {
                 bonus_balance: refUser.bonusBalance,
                 team_earned: refUser.teamEarned,
                 team_earned_today: refUser.teamEarnedToday,
+                updated_at: new Date().toISOString(),
               })
               .eq('uid', refUser.id);
             await sb.from('nextearn_transactions').insert({

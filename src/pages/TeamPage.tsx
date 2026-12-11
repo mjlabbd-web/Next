@@ -23,13 +23,34 @@ interface TeamPageProps {
 export function TeamPage({ user, lang, onNavigate, onShowToast }: TeamPageProps) {
   const t = getCopy(lang);
   const [copied, setCopied] = useState(false);
-  const inviteUrl = `https://nextearn.app/register?inviteCode=${user.inviteCode}`;
+  const siteOrigin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://nextearn.click';
+  const inviteUrl = `${siteOrigin}/register?inviteCode=${encodeURIComponent(user.inviteCode)}`;
 
   const handleCopy = async () => {
+    let copiedOk = false;
     try {
       await navigator.clipboard.writeText(inviteUrl);
+      copiedOk = true;
     } catch {
-      // ignore clipboard errors in restricted frames
+      // fallback below
+    }
+    if (!copiedOk && typeof document !== 'undefined') {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = inviteUrl;
+        ta.setAttribute('readonly', '');
+        ta.className = 'fixed -left-[9999px] top-0 opacity-0';
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, inviteUrl.length);
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        // ignore
+      }
     }
     setCopied(true);
     onShowToast(

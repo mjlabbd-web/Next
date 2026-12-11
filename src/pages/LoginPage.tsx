@@ -53,9 +53,15 @@ export function LoginPage({
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
-      const code = params.get('inviteCode');
-      if (code) {
-        setInviteCode(code);
+      const urlCode =
+        params.get('inviteCode') || params.get('ref') || params.get('code') || '';
+      const storedCode = sessionStorage.getItem('nextearn_pending_invite') || '';
+      const resolved = (urlCode || storedCode).trim();
+      if (resolved) {
+        setInviteCode(resolved);
+        setIsSignup(true);
+        sessionStorage.setItem('nextearn_pending_invite', resolved);
+      } else if (window.location.pathname.startsWith('/register')) {
         setIsSignup(true);
       }
     } catch {

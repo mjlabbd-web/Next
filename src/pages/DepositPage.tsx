@@ -1,14 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft,
+  Banknote,
   Check,
   ChevronLeft,
   Clock,
   Copy,
   FileClock,
+  HeartHandshake,
   Home,
+  Lightbulb,
   Loader2,
+  PiggyBank,
+  Send,
   ShieldCheck,
+  ShoppingBag,
+  Smartphone,
+  Wallet,
+  X,
 } from 'lucide-react';
 import { AppPage, AppSettings, Language, UserAccount } from '../types';
 import { MIN_DEPOSIT } from '../data/mockData';
@@ -399,41 +407,31 @@ export function DepositGatewayPage({
   const formattedAmount = Math.round(numericAmount).toLocaleString('en-US');
 
   return (
-    <div
-      className={`min-h-screen pb-10 ${
-        isBkash ? 'bg-[#fdf2f7]' : 'bg-[#fff5f0]'
-      }`}
-    >
+    <div className="min-h-screen bg-[#f2f4f8] pb-10">
       {/* Top GoPay Cashier Header Bar */}
-      <header
-        className={`sticky top-0 z-30 text-white px-4 h-14 flex items-center justify-between shadow-sm ${
-          isBkash
-            ? 'bg-gradient-to-r from-[#2c1223] via-[#590a32] to-[#980b4c]'
-            : 'bg-gradient-to-r from-[#2b1712] via-[#6b1f0d] to-[#b7280d]'
-        }`}
-      >
+      <header className="sticky top-0 z-30 bg-[#242c3c] text-white px-4 h-14 flex items-center justify-between shadow-sm">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
             onClick={onBack}
             aria-label="Back to Recharge"
-            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            className="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center transition-colors cursor-pointer shrink-0"
           >
-            <ArrowLeft className="w-4 h-4 text-white" />
+            <X className="w-5 h-5 text-white" />
           </button>
-          <ShieldCheck className="w-5 h-5 text-[#15df82] shrink-0" />
+          <ShieldCheck className="w-5 h-5 text-slate-200 shrink-0" />
           <div className="min-w-0">
-            <div className="text-[14px] font-bold leading-tight text-white">
+            <div className="text-[14.5px] font-bold leading-tight text-white">
               GoPay
             </div>
-            <div className="text-[11px] text-white/75 truncate leading-tight">
+            <div className="text-[11px] text-slate-300 truncate leading-tight">
               cashier.go-go-pay.com
             </div>
           </div>
         </div>
 
-        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/15 border border-white/20 text-[11.5px] font-semibold tabular-nums shrink-0">
-          <Clock className="w-3.5 h-3.5" />
+        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/10 border border-white/15 text-[11.5px] font-semibold tabular-nums shrink-0 text-slate-100">
+          <Clock className="w-3.5 h-3.5 text-[#15df82]" />
           <span>{formatCountdown(secondsLeft)}</span>
         </div>
       </header>
@@ -445,7 +443,7 @@ export function DepositGatewayPage({
             {lang === 'bn' ? 'পেমেন্ট চ্যানেল' : 'Payment Channel'}
           </div>
           <div
-            className={`inline-flex items-center gap-3 bg-white rounded-xl px-3.5 py-2.5 border-[1.5px] shadow-xs min-w-[205px] ${
+            className={`inline-flex items-center gap-3 bg-white rounded-xl px-3.5 py-2.5 border-[1.5px] shadow-xs min-w-[210px] ${
               isBkash ? 'border-[#e2136e]' : 'border-[#e83c17]'
             }`}
           >
@@ -469,7 +467,7 @@ export function DepositGatewayPage({
         </div>
 
         {/* Step 1 Card */}
-        <div className="bg-white rounded-2xl p-4 shadow-[0_3px_14px_rgba(15,23,42,0.06)] border border-slate-200/70">
+        <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-[0_2px_12px_rgba(15,23,42,0.05)] border border-slate-200/70">
           <div
             className={`text-[15px] font-extrabold ${
               isBkash ? 'text-[#e2136e]' : 'text-[#e83c17]'
@@ -483,24 +481,20 @@ export function DepositGatewayPage({
               : 'Copy the beneficiary account number'}
           </h2>
 
-          <div className="mt-3.5 space-y-2.5 text-[14px]">
+          <div className="mt-4 space-y-2.5 text-[14px]">
             <div className="flex items-center justify-between gap-2">
               <span className="text-slate-500 font-medium">
                 {lang === 'bn' ? 'সংখ্যা' : 'Number'}
               </span>
               <div className="flex items-center gap-2">
-                <span className="text-[17px] font-extrabold text-slate-900 tracking-wide tabular-nums font-mono-code">
+                <span className="text-[17px] font-semibold text-slate-900 tracking-wide tabular-nums font-mono-code">
                   {cleanNumber}
                 </span>
                 <button
                   type="button"
                   onClick={handleCopyNumber}
                   aria-label="Copy Number"
-                  className={`w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
-                    isBkash
-                      ? 'bg-[#fdf2f7] text-[#e2136e] hover:bg-[#fce7f3]'
-                      : 'bg-[#fff5f0] text-[#e83c17] hover:bg-[#ffedd5]'
-                  }`}
+                  className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer transition-colors"
                 >
                   <Copy className="w-4 h-4" />
                 </button>
@@ -512,18 +506,14 @@ export function DepositGatewayPage({
                 {lang === 'bn' ? 'পরিমাণ' : 'Amount'}
               </span>
               <div className="flex items-center gap-2">
-                <span className="text-[17px] font-extrabold text-slate-900 tabular-nums">
+                <span className="text-[17px] font-semibold text-slate-900 tabular-nums">
                   {formattedAmount}
                 </span>
                 <button
                   type="button"
                   onClick={handleCopyAmount}
                   aria-label="Copy Amount"
-                  className={`w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
-                    isBkash
-                      ? 'bg-[#fdf2f7] text-[#e2136e] hover:bg-[#fce7f3]'
-                      : 'bg-[#fff5f0] text-[#e83c17] hover:bg-[#ffedd5]'
-                  }`}
+                  className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer transition-colors"
                 >
                   <Copy className="w-4 h-4" />
                 </button>
@@ -533,10 +523,10 @@ export function DepositGatewayPage({
 
           {/* Highlighted Send Money Notice Strip */}
           <div
-            className={`mt-3.5 rounded-lg px-3 py-2 text-center text-[11.5px] font-medium leading-relaxed ${
+            className={`mt-4 rounded-lg px-3 py-2 text-center text-[11.5px] font-medium leading-relaxed ${
               isBkash
-                ? 'bg-[#fdf2f7] text-[#9d174d] border border-[#fbcfe8]'
-                : 'bg-[#fff5f0] text-[#9a3412] border border-[#fed7aa]'
+                ? 'bg-[#fdf2f7] text-[#9d174d]'
+                : 'bg-[#fff5f0] text-[#9a3412]'
             }`}
           >
             <span>
@@ -556,89 +546,80 @@ export function DepositGatewayPage({
             <span>{lang === 'bn' ? ' ব্যবহার করুন' : ''}</span>
           </div>
 
-          {/* 8-Action 2x4 Grid (Send Money highlighted with green checkmark) */}
-          <div className="mt-4 grid grid-cols-4 gap-2 text-center">
+          {/* 8-Action 2x4 Grid matching screenshot with green check on Send Money */}
+          <div className="mt-4 grid grid-cols-4 gap-y-4 gap-x-2 text-center">
             {[
               {
                 label: lang === 'bn' ? 'সেন্ড মানি' : 'Send Money',
                 active: true,
-                color: isBkash ? 'text-[#e2136e]' : 'text-[#e83c17]',
-                bg: isBkash ? 'bg-[#fdf2f7]' : 'bg-[#fff5f0]',
-                symbol: '৳→',
+                icon: Send,
+                ring: isBkash ? 'border-[#e2136e]/60 text-[#e2136e] bg-[#fdf2f7]' : 'border-[#e83c17]/60 text-[#e83c17] bg-[#fff5f0]',
               },
               {
                 label: lang === 'bn' ? 'মোবাইল রিচার্জ' : 'Recharge',
                 active: false,
-                color: 'text-emerald-600',
-                bg: 'bg-emerald-50',
-                symbol: '📱',
+                icon: Smartphone,
+                ring: 'border-emerald-200 text-emerald-600 bg-emerald-50/70',
               },
               {
                 label: lang === 'bn' ? 'ক্যাশ আউট' : 'Cash Out',
                 active: false,
-                color: 'text-cyan-600',
-                bg: 'bg-cyan-50',
-                symbol: '💵',
+                icon: Banknote,
+                ring: 'border-cyan-200 text-cyan-600 bg-cyan-50/70',
               },
               {
                 label: lang === 'bn' ? 'পেমেন্ট' : 'Payment',
                 active: false,
-                color: 'text-amber-600',
-                bg: 'bg-amber-50',
-                symbol: '🛍️',
+                icon: ShoppingBag,
+                ring: 'border-amber-200 text-amber-600 bg-amber-50/70',
               },
               {
                 label: lang === 'bn' ? 'অ্যাড মানি' : 'Add Money',
                 active: false,
-                color: 'text-purple-600',
-                bg: 'bg-purple-50',
-                symbol: '💳',
+                icon: Wallet,
+                ring: 'border-purple-200 text-purple-600 bg-purple-50/70',
               },
               {
                 label: lang === 'bn' ? 'পে বিল' : 'Pay Bill',
                 active: false,
-                color: 'text-lime-600',
-                bg: 'bg-lime-50',
-                symbol: '💡',
+                icon: Lightbulb,
+                ring: 'border-lime-200 text-lime-600 bg-lime-50/70',
               },
               {
                 label: lang === 'bn' ? 'সেভিংস' : 'Savings',
                 active: false,
-                color: 'text-pink-600',
-                bg: 'bg-pink-50',
-                symbol: '🏦',
+                icon: PiggyBank,
+                ring: 'border-fuchsia-200 text-fuchsia-600 bg-fuchsia-50/70',
               },
               {
                 label: lang === 'bn' ? 'ডোনেশন' : 'Donation',
                 active: false,
-                color: 'text-rose-500',
-                bg: 'bg-rose-50',
-                symbol: '🤝',
+                icon: HeartHandshake,
+                ring: 'border-rose-200 text-rose-500 bg-rose-50/70',
               },
-            ].map((item) => (
-              <div
-                key={item.label}
-                className={`relative rounded-xl py-2 px-1 flex flex-col items-center justify-center gap-1 ${
-                  item.active
-                    ? 'border-[1.5px] border-[#16a34a] bg-emerald-50/40'
-                    : 'bg-slate-50/60'
-                }`}
-              >
-                {item.active && (
-                  <span className="absolute -top-1.5 -left-1.5 w-5 h-5 rounded-full bg-[#16a34a] text-white flex items-center justify-center shadow">
-                    <Check className="w-3 h-3" strokeWidth={3} />
-                  </span>
-                )}
+            ].map((item) => {
+              const IconComp = item.icon;
+              return (
                 <div
-                  className={`w-9 h-9 rounded-full ${item.bg} ${item.color} flex items-center justify-center text-[14px] font-extrabold`}
+                  key={item.label}
+                  className="relative flex flex-col items-center justify-center gap-1.5 py-1"
                 >
-                  {item.symbol}
+                  {item.active && (
+                    <span className="absolute -top-0.5 left-1.5 w-5 h-5 rounded-full bg-[#16a34a] text-white flex items-center justify-center shadow z-10">
+                      <Check className="w-3 h-3" strokeWidth={3.2} />
+                    </span>
+                  )}
+                  <div
+                    className={`w-10 h-10 rounded-full border ${item.ring} flex items-center justify-center`}
+                  >
+                    <IconComp className="w-5 h-5" strokeWidth={1.9} />
+                  </div>
+                  <span className="text-[10.5px] font-medium text-slate-700 leading-tight">
+                    {item.label}
+                  </span>
                 </div>
-                <span className="text-[10.5px] font-semibold text-slate-700 leading-tight">
-                  {item.label}
-                </span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
 

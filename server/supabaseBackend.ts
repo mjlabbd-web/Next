@@ -773,12 +773,19 @@ class WorkerSupabaseStore {
   private async getStoredUserByInviteCode(code: string): Promise<StoredUser | null> {
     const clean = code.trim();
     if (!clean) return null;
-    const { data } = await this.sb
+    const { data: byInvite } = await this.sb
       .from('nextearn_users')
       .select('*')
       .eq('invite_code', clean)
       .maybeSingle();
-    return data ? this.mapUserRow(data) : null;
+    if (byInvite) return this.mapUserRow(byInvite);
+
+    const { data: byUid } = await this.sb
+      .from('nextearn_users')
+      .select('*')
+      .eq('uid', clean.toUpperCase())
+      .maybeSingle();
+    return byUid ? this.mapUserRow(byUid) : null;
   }
 
   public async registerUser(payload: {
@@ -1343,9 +1350,8 @@ class WorkerSupabaseStore {
       is_credit: false,
     });
 
-    // 3-Level Referral Commission Credit (21% L1, 3% L2, 1% L3) when user has deposited
-    const settings = await this.getSettings();
-    if (user.rechargeBalance >= settings.minDeposit) {
+    // 3-Level Referral Commission Credit (21% L1, 3% L2, 1% L3) immediately when package is purchased
+    if (plan.price > 0) {
       const tiers = [
         { rate: COMMISSION_RATES.level1, label: 'Level 1 (21%)' },
         { rate: COMMISSION_RATES.level2, label: 'Level 2 (3%)' },
@@ -1366,6 +1372,7 @@ class WorkerSupabaseStore {
               bonus_balance: Number((refUser.bonusBalance + commission).toFixed(2)),
               team_earned: Number((refUser.teamEarned + commission).toFixed(2)),
               team_earned_today: Number((refUser.teamEarnedToday + commission).toFixed(2)),
+              updated_at: nowIso,
             })
             .eq('uid', refUser.id);
 

@@ -201,6 +201,19 @@ function UserApp() {
   // Check existing HttpOnly cookie session on initial load (no demo auto-login)
   useEffect(() => {
     let cancelled = false;
+    let isExplicitRegisterUrl = false;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const urlCode =
+        params.get('inviteCode') || params.get('ref') || params.get('code') || '';
+      if (urlCode.trim()) {
+        sessionStorage.setItem('nextearn_pending_invite', urlCode.trim());
+      }
+      isExplicitRegisterUrl = window.location.pathname.startsWith('/register');
+    } catch {
+      // ignore URL parsing errors
+    }
+
     const checkSession = async () => {
       try {
         const res = await fetch('/api/auth/session', {
@@ -217,8 +230,12 @@ function UserApp() {
               data.state as Parameters<typeof applyServerState>[0],
               String(data.token)
             );
-            setActivePage('home');
-            setWelcomeNotificationOpen(true);
+            if (isExplicitRegisterUrl) {
+              setActivePage('login');
+            } else {
+              setActivePage('home');
+              setWelcomeNotificationOpen(true);
+            }
             return;
           }
         }
@@ -447,6 +464,14 @@ function UserApp() {
 
       const nextState = data.state as Parameters<typeof applyServerState>[0];
       applyServerState(nextState, String(data.token));
+      try {
+        sessionStorage.removeItem('nextearn_pending_invite');
+        if (window.location.pathname !== '/' || window.location.search) {
+          window.history.replaceState({}, '', '/');
+        }
+      } catch {
+        // ignore history/storage errors
+      }
       setActivePage('home');
       setWelcomeNotificationOpen(true);
       showToast(

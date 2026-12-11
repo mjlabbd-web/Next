@@ -85,7 +85,17 @@ async function startServer() {
   app.use(express.json({ limit: '1mb' }));
 
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  const wss = new WebSocketServer({ noServer: true });
+  server.on('upgrade', (request, socket, head) => {
+    const urlPath = (request.url || '').split('?')[0];
+    if (urlPath === '/ws') {
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request);
+      });
+    } else if (IS_PROD) {
+      socket.destroy();
+    }
+  });
 
   const sendJson = (ws: WebSocket, payload: unknown) => {
     if (ws.readyState === WebSocket.OPEN) {
@@ -676,7 +686,15 @@ async function startServer() {
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+        ws: {
+          server,
+          path: '__vite_hmr',
+        },
+        watch: null,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
