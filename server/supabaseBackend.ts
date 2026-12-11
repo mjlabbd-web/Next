@@ -2039,6 +2039,16 @@ export async function handleWorkerApiRequest(
       return jsonResponse({ ok: true, plan: updated, plans });
     }
 
+    const userDetailMatch = path.match(/^\/api\/admin\/users\/([^/]+)$/);
+    if (userDetailMatch && method === 'GET') {
+      const deny = await requireAdmin();
+      if (deny) return deny;
+      const uid = decodeURIComponent(userDetailMatch[1]).trim().toUpperCase();
+      const userState = await store.getUserState(uid);
+      if (!userState) return jsonResponse({ error: 'User UID not found.' }, 404);
+      return jsonResponse({ ok: true, state: userState });
+    }
+
     const balanceMatch = path.match(/^\/api\/admin\/users\/([^/]+)\/balance$/);
     if (balanceMatch && method === 'POST') {
       const deny = await requireAdmin();

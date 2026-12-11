@@ -606,6 +606,20 @@ async function startServer() {
     })
   );
 
+  app.get(
+    '/api/admin/users/:uid',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const uid = String(req.params.uid).trim().toUpperCase();
+      const userState = await store.getUserState(uid);
+      if (!userState) {
+        res.status(404).json({ error: 'User UID not found.' });
+        return;
+      }
+      res.json({ ok: true, state: userState });
+    })
+  );
+
   app.post(
     '/api/admin/users/:uid/balance',
     requireAdmin,

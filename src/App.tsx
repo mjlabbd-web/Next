@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Ban,
   Bell,
-  Building2,
   CheckCircle2,
   Download,
   Headset,
@@ -1011,35 +1010,28 @@ function UserApp() {
 
       {/* Company Profile Modal */}
       {companyModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-6 shadow-2xl">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
-                <Building2 className="w-5 h-5 text-[#0073e6]" />
-                <h3 className="text-[17px] font-bold text-slate-900">
-                  {t.companyProfile}
-                </h3>
-              </div>
-              <button
-                onClick={() => setCompanyModalOpen(false)}
-                className="p-2 rounded-full hover:bg-slate-100 text-slate-500 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="space-y-3 text-[13.5px] text-slate-600 leading-relaxed">
-              <div className="bg-[#041013] text-white rounded-2xl p-4">
-                <div className="text-[17px] font-bold">{t.brandName} Digital Ltd.</div>
-                <div className="text-[12px] text-emerald-300 mt-0.5">
-                  {t.tagline}
-                </div>
-              </div>
-              <p>{t.companyDesc}</p>
-              <div className="flex items-center gap-2 text-emerald-700 font-semibold text-[13px] bg-emerald-50 px-3.5 py-2.5 rounded-xl">
-                <ShieldCheck className="w-4 h-4 shrink-0" />
-                <span>{t.supportBadge}</span>
-              </div>
-            </div>
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+          onClick={() => setCompanyModalOpen(false)}
+        >
+          <div
+            className="relative w-full max-w-[460px] max-h-[92vh] overflow-y-auto rounded-2xl bg-transparent shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setCompanyModalOpen(false)}
+              aria-label="Close Company Profile"
+              className="absolute top-2.5 right-2.5 z-10 w-9 h-9 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center shadow-lg cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <img
+              src="/assets/aistudio/IMG_20261212_001423_908_c6091fa6.jpg"
+              alt={t.companyProfile}
+              referrerPolicy="no-referrer"
+              className="w-full h-auto block rounded-2xl object-contain"
+            />
           </div>
         </div>
       )}

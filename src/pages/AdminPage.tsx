@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDownLeft,
+  ArrowLeft,
   ArrowUpRight,
   Ban,
   CheckCircle2,
   ClipboardCopy,
   Database,
+  Eye,
   LayoutDashboard,
   Link2,
   Lock,
@@ -25,8 +27,10 @@ import {
   XCircle,
 } from 'lucide-react';
 import type {
+  ActivePlan,
   AdminStats,
   AppSettings,
+  BankWallet,
   InvestmentPlan,
   TransactionRecord,
   UserAccount,
@@ -43,6 +47,13 @@ interface DashboardPayload {
   plans: InvestmentPlan[];
   settings: AppSettings;
   activePlansByUser: Record<string, number>;
+}
+
+interface InspectedUserAccount {
+  user: UserAccount;
+  activePlans: ActivePlan[];
+  records: TransactionRecord[];
+  wallets: BankWallet[];
 }
 
 const SUPABASE_SQL_SNIPPET = `-- Run in Supabase SQL Editor (see /supabase/schema.sql for full script)
@@ -115,6 +126,10 @@ export function AdminPage() {
   const [adjustWallet, setAdjustWallet] = useState<'main' | 'profit' | 'bonus'>('main');
   const [adjustAmount, setAdjustAmount] = useState('100');
   const [adjustNote, setAdjustNote] = useState('');
+
+  // Inspected full user account view
+  const [inspectingUser, setInspectingUser] = useState<InspectedUserAccount | null>(null);
+  const [inspectLoading, setInspectLoading] = useState(false);
 
   // Editable settings form state
   const [settingsForm, setSettingsForm] = useState<AppSettings | null>(null);
@@ -329,6 +344,37 @@ export function AdminPage() {
     setAuthStatus((prev) => ({ ...prev, authenticated: false }));
   };
 
+  const openUserAccount = useCallback(
+    async (target: UserAccount) => {
+      setInspectingUser({
+        user: target,
+        activePlans: [],
+        records: (dashboard?.transactions ?? []).filter((tx) => tx.userUid === target.id),
+        wallets: [],
+      });
+      if (!token) return;
+      setInspectLoading(true);
+      try {
+        const res = await fetch(`/api/admin/users/${encodeURIComponent(target.id)}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          ok?: boolean;
+          state?: InspectedUserAccount;
+        };
+        if (data.state) {
+          setInspectingUser(data.state);
+        }
+      } catch {
+        // keep initial fallback view
+      } finally {
+        setInspectLoading(false);
+      }
+    },
+    [dashboard?.transactions, token]
+  );
+
   const handleBalanceAdjust = async (operation: 'add' | 'deduct') => {
     if (!adjustUser || !token) return;
     const amt = Number(adjustAmount);
@@ -357,6 +403,9 @@ export function AdminPage() {
     }
 
     setAdjustUser(data.user);
+    if (inspectingUser && inspectingUser.user.id === data.user.id) {
+      void openUserAccount(data.user);
+    }
     setAdjustNote('');
     showToast(
       `${operation === 'add' ? 'Added' : 'Deducted'} ৳${amt} ${
@@ -384,6 +433,9 @@ export function AdminPage() {
     }
     if (adjustUser && adjustUser.id === target.id) {
       setAdjustUser(data.user);
+    }
+    if (inspectingUser && inspectingUser.user.id === target.id) {
+      setInspectingUser((prev) => (prev ? { ...prev, user: data.user } : prev));
     }
     showToast(
       nextBan
@@ -434,6 +486,9 @@ export function AdminPage() {
         ? `Transaction ${txId} approved & synced!`
         : `Transaction ${txId} rejected.`
     );
+    if (inspectingUser) {
+      void openUserAccount(inspectingUser.user);
+    }
     void fetchDashboard();
   };
 
@@ -621,7 +676,12 @@ export function AdminPage() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => {
+                  setActiveTab(item.id);
+                  if (item.id !== 'users') {
+                    setInspectingUser(null);
+                  }
+                }}
                 className={`px-4 py-2.5 rounded-xl text-[13px] font-bold inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-all cursor-pointer ${
                   active
                     ? 'bg-[#041013] text-white shadow-sm'
@@ -798,7 +858,305 @@ export function AdminPage() {
         )}
 
         {/* ── TAB 2: USERS & UID SEARCH ──────────────────────── */}
-        {activeTab === 'users' && (
+        {activeTab === 'users' && inspectingUser && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setInspectingUser(null)}
+                className="px-4 h-10 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 text-[13px] font-bold inline-flex items-center gap-2 shadow-xs cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Users & UID তালিকা</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void openUserAccount(inspectingUser.user)}
+                className="px-3.5 h-10 rounded-xl bg-[#041013] text-white text-[12.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-[#15df82] ${inspectLoading ? 'animate-spin' : ''}`} />
+                <span>Refresh Account</span>
+              </button>
+            </div>
+
+            {(() => {
+              const u = inspectingUser.user;
+              const recs = inspectingUser.records;
+              const depositCompleted = recs
+                .filter((r) => r.type === 'deposit' && r.status === 'Completed')
+                .reduce((sum, r) => sum + r.amount, 0);
+              const depositPending = recs
+                .filter((r) => r.type === 'deposit' && r.status === 'Pending')
+                .reduce((sum, r) => sum + r.amount, 0);
+              const depositCount = recs.filter((r) => r.type === 'deposit').length;
+              const withdrawCompleted = recs
+                .filter((r) => r.type === 'withdraw' && r.status === 'Completed')
+                .reduce((sum, r) => sum + r.amount, 0);
+              const withdrawPending = recs
+                .filter((r) => r.type === 'withdraw' && r.status === 'Pending')
+                .reduce((sum, r) => sum + r.amount, 0);
+              const withdrawCount = recs.filter((r) => r.type === 'withdraw').length;
+
+              return (
+                <>
+                  {/* User Profile Banner */}
+                  <div className="bg-white rounded-2xl p-5 border border-slate-100 shadow-sm space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <img
+                          src={u.avatar}
+                          alt={u.name}
+                          referrerPolicy="no-referrer"
+                          className="w-14 h-14 rounded-full object-cover border border-slate-200 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h2 className="text-[18px] font-extrabold text-slate-900 truncate">
+                              {u.name}
+                            </h2>
+                            <span className="px-2.5 py-0.5 rounded-md bg-[#041013] text-[#15df82] text-[12px] font-mono-code font-bold">
+                              {u.id}
+                            </span>
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                                u.isBanned
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : 'bg-emerald-100 text-emerald-700'
+                              }`}
+                            >
+                              {u.isBanned ? 'BANNED' : 'ACTIVE'}
+                            </span>
+                          </div>
+                          <div className="text-[13px] text-slate-600 tabular-nums mt-1">
+                            Phone: {u.countryCode} {u.phone} · Invite Code: <span className="font-mono-code font-bold text-slate-800">{u.inviteCode}</span> · Invites: {u.invitesCount}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAdjustUser(u);
+                            setAdjustWallet('main');
+                            setAdjustAmount('100');
+                          }}
+                          className="px-4 h-10 rounded-xl bg-[#041013] hover:bg-slate-800 text-white text-[12.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Wallet className="w-4 h-4 text-[#15df82]" />
+                          <span>Balance (+/-)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleBan(u)}
+                          className={`px-4 h-10 rounded-xl text-[12.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                            u.isBanned
+                              ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                              : 'bg-rose-600 hover:bg-rose-700 text-white'
+                          }`}
+                        >
+                          {u.isBanned ? (
+                            <>
+                              <ShieldCheck className="w-4 h-4" />
+                              <span>Unban</span>
+                            </>
+                          ) : (
+                            <>
+                              <Ban className="w-4 h-4" />
+                              <span>Ban User</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Deposit & Withdraw Summary Cards */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div className="rounded-2xl bg-emerald-50 border border-emerald-200/80 p-4">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[12.5px] font-bold text-emerald-800">
+                            মোট ডিপোজিট (Total Deposit)
+                          </span>
+                          <ArrowDownLeft className="w-5 h-5 text-emerald-600" />
+                        </div>
+                        <div className="text-[26px] font-extrabold text-emerald-700 tabular-nums mt-1">
+                          ৳{depositCompleted.toFixed(2)}
+                        </div>
+                        <div className="text-[12px] text-emerald-700/80 font-semibold mt-1 tabular-nums">
+                          Pending: ৳{depositPending.toFixed(2)} · মোট অনুরোধ: {depositCount}টি
+                        </div>
+                      </div>
+
+                      <div className="rounded-2xl bg-rose-50 border border-rose-200/80 p-4">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[12.5px] font-bold text-rose-800">
+                            মোট উত্তোলন (Total Withdraw)
+                          </span>
+                          <ArrowUpRight className="w-5 h-5 text-rose-600" />
+                        </div>
+                        <div className="text-[26px] font-extrabold text-rose-700 tabular-nums mt-1">
+                          ৳{withdrawCompleted.toFixed(2)}
+                        </div>
+                        <div className="text-[12px] text-rose-700/80 font-semibold mt-1 tabular-nums">
+                          Pending: ৳{withdrawPending.toFixed(2)} · মোট অনুরোধ: {withdrawCount}টি
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Wallets Breakdown */}
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 bg-slate-50 rounded-xl p-3 text-center text-[12px]">
+                      <div>
+                        <div className="text-slate-500">Main Balance</div>
+                        <div className="font-extrabold text-slate-900 tabular-nums mt-0.5">
+                          ৳{u.mainBalance.toFixed(2)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-slate-500">Profit Balance</div>
+                        <div className="font-extrabold text-emerald-600 tabular-nums mt-0.5">
+                          ৳{u.profitBalance.toFixed(2)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-slate-500">Bonus Balance</div>
+                        <div className="font-extrabold text-purple-600 tabular-nums mt-0.5">
+                          ৳{u.bonusBalance.toFixed(2)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-slate-500">Invested</div>
+                        <div className="font-extrabold text-blue-600 tabular-nums mt-0.5">
+                          ৳{u.investedBalance.toFixed(2)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-slate-500">Team Earned</div>
+                        <div className="font-extrabold text-amber-600 tabular-nums mt-0.5">
+                          ৳{u.teamEarned.toFixed(2)}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Active Packages */}
+                  <div className="bg-white rounded-2xl p-5 border border-slate-100 shadow-sm space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-[15.5px] font-bold text-slate-900">
+                        অ্যাক্টিভ প্যাকেজসমূহ ({inspectingUser.activePlans.length})
+                      </h3>
+                    </div>
+                    {inspectingUser.activePlans.length === 0 ? (
+                      <p className="text-[13px] text-slate-500">
+                        এই ইউজার এখনো কোনো প্যাকেজ কিনেনি।
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {inspectingUser.activePlans.map((ap) => (
+                          <div
+                            key={ap.id}
+                            className="rounded-xl border border-slate-200 p-3 flex items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-[14px] font-bold text-slate-900 truncate">
+                                {ap.title}
+                              </div>
+                              <div className="text-[12px] text-slate-500 tabular-nums">
+                                মূল্য: ৳{ap.price} · দৈনিক: ৳{ap.dailyIncome} · দিন: {ap.daysCompleted}/{ap.cycleDays}
+                              </div>
+                            </div>
+                            <span className="text-[12.5px] font-extrabold text-[#067b48] tabular-nums shrink-0">
+                              আয়: ৳{ap.totalEarned.toFixed(0)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Full User Transactions (Deposit / Withdraw / Plan / Bonus) */}
+                  <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
+                    <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+                      <h3 className="text-[15.5px] font-bold text-slate-900">
+                        ডিপোজিট, উত্তোলন ও লেনদেন হিস্টোরি ({recs.length})
+                      </h3>
+                    </div>
+                    {recs.length === 0 ? (
+                      <div className="p-6 text-center text-[13px] text-slate-500">
+                        কোনো লেনদেন পাওয়া যায়নি।
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-100">
+                        {recs.map((tx) => (
+                          <div
+                            key={tx.id}
+                            className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                          >
+                            <div className="space-y-0.5 min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-[14px] font-bold text-slate-900">
+                                  {tx.title}
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold ${
+                                    tx.status === 'Pending'
+                                      ? 'bg-amber-100 text-amber-800'
+                                      : tx.status === 'Rejected'
+                                      ? 'bg-rose-100 text-rose-700'
+                                      : 'bg-emerald-100 text-emerald-700'
+                                  }`}
+                                >
+                                  {tx.status}
+                                </span>
+                              </div>
+                              <div className="text-[12px] text-slate-500">
+                                {tx.method}
+                                {tx.trxId ? ` · TrxID: ${tx.trxId}` : ''}
+                                {tx.accountNumber ? ` · A/C: ${tx.accountNumber}` : ''} · {tx.timestamp}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+                              <span
+                                className={`text-[15px] font-extrabold tabular-nums ${
+                                  tx.isCredit ? 'text-emerald-600' : 'text-rose-600'
+                                }`}
+                              >
+                                {tx.isCredit ? '+' : '-'}৳{tx.amount.toFixed(2)}
+                              </span>
+                              {tx.status === 'Pending' && (
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleProcessTx(tx.id, 'approve')}
+                                    className="px-2.5 h-8 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11.5px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                    <span>Approve</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleProcessTx(tx.id, 'reject')}
+                                    className="px-2.5 h-8 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11.5px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <XCircle className="w-3.5 h-3.5" />
+                                    <span>Reject</span>
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        )}
+
+        {activeTab === 'users' && !inspectingUser && (
           <div className="space-y-4">
             <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm flex flex-col sm:flex-row gap-3">
               <div className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 h-11 flex items-center gap-2.5 focus-within:border-[#067b48]">
@@ -887,7 +1245,7 @@ export function AdminPage() {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => {
@@ -895,16 +1253,25 @@ export function AdminPage() {
                           setAdjustWallet('main');
                           setAdjustAmount('100');
                         }}
-                        className="flex-1 h-10 rounded-xl bg-[#041013] hover:bg-slate-800 text-white text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        className="flex-1 min-w-[110px] h-10 rounded-xl bg-[#041013] hover:bg-slate-800 text-white text-[12px] font-bold inline-flex items-center justify-center gap-1.5 px-2.5 cursor-pointer"
                       >
-                        <Wallet className="w-4 h-4 text-[#15df82]" />
+                        <Wallet className="w-4 h-4 text-[#15df82] shrink-0" />
                         <span>Balance (+/-)</span>
                       </button>
 
                       <button
                         type="button"
+                        onClick={() => void openUserAccount(u)}
+                        className="flex-1 min-w-[130px] h-10 rounded-xl bg-[#067b48] hover:bg-[#05663c] text-white text-[12px] font-bold inline-flex items-center justify-center gap-1.5 px-2.5 cursor-pointer"
+                      >
+                        <Eye className="w-4 h-4 text-white shrink-0" />
+                        <span>User Account দেখুন</span>
+                      </button>
+
+                      <button
+                        type="button"
                         onClick={() => void handleToggleBan(u)}
-                        className={`px-4 h-10 rounded-xl text-[12.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                        className={`px-3.5 h-10 rounded-xl text-[12px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
                           u.isBanned
                             ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                             : 'bg-rose-600 hover:bg-rose-700 text-white'
