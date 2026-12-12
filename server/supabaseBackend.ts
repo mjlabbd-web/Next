@@ -5,6 +5,7 @@ import type {
   AppSettings,
   BankWallet,
   CommunityMessage,
+  GiftCodeItem,
   InvestmentPlan,
   LiveActivityEntry,
   NoticeItem,
@@ -1186,7 +1187,7 @@ class WorkerSupabaseStore {
       isCredit: true,
     };
 
-    await this.sb.from('nextearn_transactions').insert({
+    const { error: txErr } = await this.sb.from('nextearn_transactions').insert({
       id: record.id,
       user_uid: user.id,
       user_phone: user.maskedPhone,
@@ -1199,6 +1200,9 @@ class WorkerSupabaseStore {
       timestamp_label: record.timestamp,
       is_credit: true,
     });
+    if (txErr) {
+      return { ok: false, error: `Deposit could not be saved: ${txErr.message}` };
+    }
 
     return { ok: true, record };
   }
@@ -1279,7 +1283,7 @@ class WorkerSupabaseStore {
       isCredit: false,
     };
 
-    await this.sb
+    const { error: userErr } = await this.sb
       .from('nextearn_users')
       .update({
         main_balance: Number(newMain.toFixed(2)),
@@ -1288,8 +1292,11 @@ class WorkerSupabaseStore {
         updated_at: new Date().toISOString(),
       })
       .eq('uid', user.id);
+    if (userErr) {
+      return { ok: false, error: `Unable to deduct balance: ${userErr.message}` };
+    }
 
-    await this.sb.from('nextearn_transactions').insert({
+    const { error: txErr } = await this.sb.from('nextearn_transactions').insert({
       id: record.id,
       user_uid: user.id,
       user_phone: user.maskedPhone,
@@ -1302,6 +1309,18 @@ class WorkerSupabaseStore {
       timestamp_label: record.timestamp,
       is_credit: false,
     });
+    if (txErr) {
+      await this.sb
+        .from('nextearn_users')
+        .update({
+          main_balance: user.mainBalance,
+          profit_balance: user.profitBalance,
+          bonus_balance: user.bonusBalance,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('uid', user.id);
+      return { ok: false, error: `Unable to submit withdrawal: ${txErr.message}` };
+    }
 
     return { ok: true, record };
   }
@@ -1346,21 +1365,33 @@ class WorkerSupabaseStore {
 
     const planTxId = `TXN-${Math.floor(10000 + Math.random() * 89999)}`;
 
-    await this.sb
+    const { data: debitedRows, error: debitErr } = await this.sb
       .from('nextearn_users')
       .update({
         main_balance: nextMain,
         invested_balance: nextInvested,
         updated_at: nowIso,
       })
-      .eq('uid', user.id);
+      .eq('uid', user.id)
+      .gte('main_balance', plan.price)
+      .select('uid');
 
-    await this.sb
+    if (debitErr) {
+      return { ok: false, error: `Purchase failed: ${debitErr.message}` };
+    }
+    if (!debitedRows || debitedRows.length === 0) {
+      return { ok: false, error: 'Insufficient Main Balance or concurrent purchase detected.' };
+    }
+
+    const { error: planCountErr } = await this.sb
       .from('nextearn_plans')
       .update({ purchased_count: plan.purchasedCount + 1 })
       .eq('id', plan.id);
+    if (planCountErr) {
+      console.error('[Nextearn Worker] plan count update error:', planCountErr);
+    }
 
-    await this.sb.from('nextearn_active_plans').insert({
+    const { error: activePlanErr } = await this.sb.from('nextearn_active_plans').insert({
       id: activePlan.id,
       user_uid: user.id,
       plan_id: activePlan.planId,
@@ -1375,8 +1406,11 @@ class WorkerSupabaseStore {
       last_claimed_at: null,
       created_at: nowIso,
     });
+    if (activePlanErr) {
+      return { ok: false, error: `Failed to activate plan: ${activePlanErr.message}` };
+    }
 
-    await this.sb.from('nextearn_transactions').insert({
+    const { error: planTxErr } = await this.sb.from('nextearn_transactions').insert({
       id: planTxId,
       user_uid: user.id,
       user_phone: user.maskedPhone,
@@ -1388,6 +1422,9 @@ class WorkerSupabaseStore {
       timestamp_label: formatNowLabel(),
       is_credit: false,
     });
+    if (planTxErr) {
+      console.error('[Nextearn Worker] plan tx insert error:', planTxErr);
+    }
 
     // 3-Level Referral Commission Credit (21% L1, 3% L2, 1% L3) immediately when package is purchased
     if (plan.price > 0) {
@@ -1550,23 +1587,303 @@ class WorkerSupabaseStore {
       .eq('user_uid', uid);
   }
 
+  private async hasGiftCodeTable(): Promise<boolean> {
+    const { error } = await this.sb
+      .from('nextearn_gift_codes')
+      .select('id')
+      .limit(1);
+    return !error;
+  }
+
+  private async readFallbackGiftCodes(): Promise<{ list: GiftCodeItem[]; updatedAt: string | null }> {
+    const { data } = await this.sb
+      .from('nextearn_admin_config')
+      .select('passcode_hash, updated_at')
+      .eq('id', 2)
+      .maybeSingle();
+    if (!data?.passcode_hash) return { list: [], updatedAt: data?.updated_at ?? null };
+    try {
+      const parsed = JSON.parse(String(data.passcode_hash));
+      return {
+        list: Array.isArray(parsed) ? (parsed as GiftCodeItem[]) : [],
+        updatedAt: data.updated_at ? String(data.updated_at) : null,
+      };
+    } catch {
+      return { list: [], updatedAt: data.updated_at ? String(data.updated_at) : null };
+    }
+  }
+
+  private async writeFallbackGiftCodes(list: GiftCodeItem[]): Promise<string | null> {
+    const { error } = await this.sb.from('nextearn_admin_config').upsert({
+      id: 2,
+      passcode_hash: JSON.stringify(list),
+      updated_at: new Date().toISOString(),
+    });
+    return error ? error.message : null;
+  }
+
+  public async getGiftCodes(): Promise<GiftCodeItem[]> {
+    if (await this.hasGiftCodeTable()) {
+      const { data } = await this.sb
+        .from('nextearn_gift_codes')
+        .select('*')
+        .order('created_at', { ascending: false });
+      return (data ?? []).map((r) => ({
+        id: String(r.id),
+        code: String(r.code),
+        amount: Number(r.amount),
+        maxLimit: Number(r.max_limit ?? 1),
+        claimedCount: Number(r.claimed_count ?? 0),
+        isActive: Boolean(r.is_active ?? true),
+        createdAt: String(r.created_at),
+      }));
+    }
+    const { list } = await this.readFallbackGiftCodes();
+    return list;
+  }
+
+  public async createGiftCode(payload: {
+    code: string;
+    amount: number;
+    maxLimit: number;
+  }): Promise<{ ok: true; giftCode: GiftCodeItem } | { ok: false; error: string }> {
+    const cleanCode = payload.code.trim().toUpperCase().replace(/\s+/g, '');
+    if (cleanCode.length < 3 || cleanCode.length > 32) {
+      return { ok: false, error: 'Gift code must be 3–32 characters.' };
+    }
+    const amount = Number(payload.amount);
+    const maxLimit = Math.round(Number(payload.maxLimit));
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return { ok: false, error: 'Gift amount must be greater than 0.' };
+    }
+    if (!Number.isFinite(maxLimit) || maxLimit < 1) {
+      return { ok: false, error: 'Claim limit must be at least 1.' };
+    }
+
+    const nowIso = new Date().toISOString();
+    const item: GiftCodeItem = {
+      id: `GIFT-${Date.now()}`,
+      code: cleanCode,
+      amount: Number(amount.toFixed(2)),
+      maxLimit,
+      claimedCount: 0,
+      claimedBy: [],
+      isActive: true,
+      createdAt: nowIso,
+    };
+
+    if (await this.hasGiftCodeTable()) {
+      const { error } = await this.sb.from('nextearn_gift_codes').insert({
+        id: item.id,
+        code: item.code,
+        amount: item.amount,
+        max_limit: item.maxLimit,
+        claimed_count: 0,
+        is_active: true,
+        created_at: nowIso,
+      });
+      if (error) {
+        if (error.code === '23505') {
+          return { ok: false, error: 'This gift code already exists.' };
+        }
+        return { ok: false, error: `Failed to save gift code: ${error.message}` };
+      }
+      return { ok: true, giftCode: item };
+    }
+
+    const { list } = await this.readFallbackGiftCodes();
+    if (list.some((g) => g.code.toUpperCase() === cleanCode)) {
+      return { ok: false, error: 'This gift code already exists.' };
+    }
+    const nextList = [item, ...list];
+    const errMsg = await this.writeFallbackGiftCodes(nextList);
+    if (errMsg) {
+      return { ok: false, error: `Failed to save gift code: ${errMsg}` };
+    }
+    return { ok: true, giftCode: item };
+  }
+
+  public async deleteGiftCode(id: string): Promise<{ ok: boolean; error?: string }> {
+    if (await this.hasGiftCodeTable()) {
+      const { error } = await this.sb.from('nextearn_gift_codes').delete().eq('id', id);
+      if (error) return { ok: false, error: error.message };
+      return { ok: true };
+    }
+    const { list } = await this.readFallbackGiftCodes();
+    const nextList = list.filter((g) => g.id !== id);
+    const errMsg = await this.writeFallbackGiftCodes(nextList);
+    if (errMsg) return { ok: false, error: errMsg };
+    return { ok: true };
+  }
+
+  public async redeemGiftCode(
+    uid: string,
+    rawCode: string
+  ): Promise<{ ok: true; amount: number; record: TransactionRecord } | { ok: false; error: string }> {
+    const user = await this.getStoredUserByUid(uid);
+    if (!user) return { ok: false, error: 'User not found.' };
+    if (user.isBanned) return { ok: false, error: 'Account is suspended.' };
+
+    const cleanCode = rawCode.trim().toUpperCase().replace(/\s+/g, '');
+    if (cleanCode.length < 3) {
+      return { ok: false, error: 'Please enter a valid gift code.' };
+    }
+
+    // Check transaction ledger to ensure user never claims the same code twice
+    const { data: priorTx } = await this.sb
+      .from('nextearn_transactions')
+      .select('id')
+      .eq('user_uid', user.id)
+      .eq('type', 'bonus')
+      .eq('trx_id', cleanCode)
+      .limit(1);
+    if (priorTx && priorTx.length > 0) {
+      return { ok: false, error: 'You have already claimed this gift code.' };
+    }
+
+    let giftAmount = 0;
+
+    if (await this.hasGiftCodeTable()) {
+      const { data: row } = await this.sb
+        .from('nextearn_gift_codes')
+        .select('*')
+        .eq('code', cleanCode)
+        .maybeSingle();
+      if (!row || !row.is_active) {
+        return { ok: false, error: 'Invalid or expired gift code.' };
+      }
+      const claimedCount = Number(row.claimed_count ?? 0);
+      const maxLimit = Number(row.max_limit ?? 1);
+      if (claimedCount >= maxLimit) {
+        return { ok: false, error: 'Gift code claim limit has been reached.' };
+      }
+
+      const { error: claimErr } = await this.sb.from('nextearn_gift_claims').insert({
+        id: `GCL-${Date.now()}-${Math.floor(100 + Math.random() * 899)}`,
+        code_id: String(row.id),
+        user_uid: user.id,
+        amount: Number(row.amount),
+      });
+      if (claimErr) {
+        if (claimErr.code === '23505') {
+          return { ok: false, error: 'You have already claimed this gift code.' };
+        }
+        return { ok: false, error: `Could not claim gift code: ${claimErr.message}` };
+      }
+
+      const { data: updatedRows, error: updErr } = await this.sb
+        .from('nextearn_gift_codes')
+        .update({ claimed_count: claimedCount + 1 })
+        .eq('id', String(row.id))
+        .lt('claimed_count', maxLimit)
+        .select('id');
+      if (updErr || !updatedRows || updatedRows.length === 0) {
+        await this.sb
+          .from('nextearn_gift_claims')
+          .delete()
+          .eq('code_id', String(row.id))
+          .eq('user_uid', user.id);
+        return { ok: false, error: 'Gift code claim limit has been reached.' };
+      }
+      giftAmount = Number(row.amount);
+    } else {
+      const { list } = await this.readFallbackGiftCodes();
+      const idx = list.findIndex(
+        (g) => g.code.toUpperCase() === cleanCode && g.isActive
+      );
+      if (idx === -1) {
+        return { ok: false, error: 'Invalid or expired gift code.' };
+      }
+      const target = list[idx];
+      const claimedBy = Array.isArray(target.claimedBy) ? target.claimedBy : [];
+      if (claimedBy.includes(user.id)) {
+        return { ok: false, error: 'You have already claimed this gift code.' };
+      }
+      if (target.claimedCount >= target.maxLimit) {
+        return { ok: false, error: 'Gift code claim limit has been reached.' };
+      }
+      giftAmount = Number(target.amount);
+      list[idx] = {
+        ...target,
+        claimedCount: target.claimedCount + 1,
+        claimedBy: [...claimedBy, user.id],
+      };
+      const errMsg = await this.writeFallbackGiftCodes(list);
+      if (errMsg) {
+        return { ok: false, error: `Failed to redeem gift code: ${errMsg}` };
+      }
+    }
+
+    const nextBonus = Number((user.bonusBalance + giftAmount).toFixed(2));
+    const { error: userErr } = await this.sb
+      .from('nextearn_users')
+      .update({
+        bonus_balance: nextBonus,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('uid', user.id);
+    if (userErr) {
+      return { ok: false, error: `Failed to credit gift bonus: ${userErr.message}` };
+    }
+
+    const record: TransactionRecord = {
+      id: `TXN-${Math.floor(10000 + Math.random() * 89999)}`,
+      userUid: user.id,
+      userPhone: user.maskedPhone,
+      type: 'bonus',
+      title: `Gift Code · ${cleanCode}`,
+      method: 'Gift Code',
+      trxId: cleanCode,
+      amount: giftAmount,
+      status: 'Completed',
+      timestamp: formatNowLabel(),
+      isCredit: true,
+    };
+
+    const { error: txErr } = await this.sb.from('nextearn_transactions').insert({
+      id: record.id,
+      user_uid: user.id,
+      user_phone: user.maskedPhone,
+      type: 'bonus',
+      title: record.title,
+      method: record.method,
+      trx_id: cleanCode,
+      amount: record.amount,
+      status: 'Completed',
+      timestamp_label: record.timestamp,
+      is_credit: true,
+    });
+    if (txErr) {
+      console.error('[Nextearn Worker] gift tx insert error:', txErr);
+    }
+
+    return { ok: true, amount: giftAmount, record };
+  }
+
   public async getAdminDashboard(searchQuery = '') {
     const q = searchQuery.trim().toLowerCase();
-    const [uRes, tRes, apRes, plans, settings, notices] = await Promise.all([
+    const [uRes, tRes, depAllRes, apRes, plans, settings, notices, giftCodes] = await Promise.all([
       this.sb.from('nextearn_users').select('*').order('created_at', { ascending: false }),
       this.sb
         .from('nextearn_transactions')
         .select('*')
         .order('created_at', { ascending: false })
         .limit(120),
+      this.sb
+        .from('nextearn_transactions')
+        .select('user_uid, amount')
+        .eq('type', 'deposit')
+        .eq('status', 'Completed'),
       this.sb.from('nextearn_active_plans').select('*'),
       this.getPlans(),
       this.getSettings(),
       this.getNotices(),
+      this.getGiftCodes(),
     ]);
 
     const users = (uRes.data ?? []).map((r) => this.mapUserRow(r));
     const transactions = (tRes.data ?? []).map((r) => this.mapTxRow(r));
+    const completedDeposits = depAllRes.data ?? [];
     const activePlans = (apRes.data ?? []).map((r) => this.mapActivePlanRow(r));
 
     const activePlansByUser: Record<string, number> = {};
@@ -1585,6 +1902,19 @@ class WorkerSupabaseStore {
         )
       : users;
 
+    const totalDepositsApproved = completedDeposits.reduce(
+      (sum, row) => sum + Number(row.amount ?? 0),
+      0
+    );
+    const totalDepositsApprovedCount = completedDeposits.length;
+    const rechargedUserSet = new Set<string>();
+    for (const u of users) {
+      if (u.rechargeBalance > 0) rechargedUserSet.add(u.id);
+    }
+    for (const row of completedDeposits) {
+      if (row.user_uid) rechargedUserSet.add(String(row.user_uid));
+    }
+
     const stats: AdminStats = {
       totalUsers: users.length,
       bannedUsers: users.filter((u) => u.isBanned).length,
@@ -1596,9 +1926,9 @@ class WorkerSupabaseStore {
       pendingWithdrawals: transactions.filter(
         (t) => t.type === 'withdraw' && t.status === 'Pending'
       ).length,
-      totalDepositsApproved: transactions
-        .filter((t) => t.type === 'deposit' && t.status === 'Completed')
-        .reduce((sum, t) => sum + t.amount, 0),
+      totalDepositsApproved,
+      totalDepositsApprovedCount,
+      totalRechargedUsers: rechargedUserSet.size,
       totalWithdrawalsApproved: transactions
         .filter((t) => t.type === 'withdraw' && t.status === 'Completed')
         .reduce((sum, t) => sum + t.amount, 0),
@@ -1614,6 +1944,7 @@ class WorkerSupabaseStore {
       settings,
       notices,
       activePlansByUser,
+      giftCodes,
     };
   }
 
@@ -1643,7 +1974,7 @@ class WorkerSupabaseStore {
     const title =
       note?.trim() || `Admin ${operation === 'add' ? 'Credit' : 'Deduction'} (${wallet})`;
 
-    await this.sb
+    const { error: balErr } = await this.sb
       .from('nextearn_users')
       .update({
         main_balance: user.mainBalance,
@@ -1652,8 +1983,11 @@ class WorkerSupabaseStore {
         updated_at: new Date().toISOString(),
       })
       .eq('uid', user.id);
+    if (balErr) {
+      return { ok: false, error: `Failed to update user balance: ${balErr.message}` };
+    }
 
-    await this.sb.from('nextearn_transactions').insert({
+    const { error: adjTxErr } = await this.sb.from('nextearn_transactions').insert({
       id: txId,
       user_uid: user.id,
       user_phone: user.maskedPhone,
@@ -1665,6 +1999,9 @@ class WorkerSupabaseStore {
       timestamp_label: formatNowLabel(),
       is_credit: operation === 'add',
     });
+    if (adjTxErr) {
+      console.error('[Nextearn Worker] adjust tx insert error:', adjTxErr);
+    }
 
     return { ok: true, user: toPublicUser(user) };
   }
@@ -1679,10 +2016,13 @@ class WorkerSupabaseStore {
     user.isBanned = isBanned;
     user.status = isBanned ? 'Banned' : 'Active';
 
-    await this.sb
+    const { error: banErr } = await this.sb
       .from('nextearn_users')
       .update({ is_banned: isBanned, updated_at: new Date().toISOString() })
       .eq('uid', user.id);
+    if (banErr) {
+      return { ok: false, error: `Failed to update user status: ${banErr.message}` };
+    }
 
     return { ok: true, user: toPublicUser(user) };
   }
@@ -1713,13 +2053,22 @@ class WorkerSupabaseStore {
       user.mainBalance = Number((user.mainBalance + tx.amount).toFixed(2));
     }
 
-    await this.sb
+    const { data: updatedTxRows, error: txUpdateErr } = await this.sb
       .from('nextearn_transactions')
       .update({ status: tx.status })
-      .eq('id', tx.id);
+      .eq('id', tx.id)
+      .eq('status', 'Pending')
+      .select('id');
+
+    if (txUpdateErr) {
+      return { ok: false, error: `Transaction update failed: ${txUpdateErr.message}` };
+    }
+    if (!updatedTxRows || updatedTxRows.length === 0) {
+      return { ok: false, error: 'Transaction was already processed.' };
+    }
 
     if (user) {
-      await this.sb
+      const { error: userUpdateErr } = await this.sb
         .from('nextearn_users')
         .update({
           main_balance: user.mainBalance,
@@ -1727,6 +2076,9 @@ class WorkerSupabaseStore {
           updated_at: new Date().toISOString(),
         })
         .eq('uid', user.id);
+      if (userUpdateErr) {
+        return { ok: false, error: `Balance credit failed: ${userUpdateErr.message}` };
+      }
     }
 
     return { ok: true, record: tx };
@@ -1785,6 +2137,7 @@ export async function handleWorkerApiRequest(
         notices,
         messages,
         liveActivity,
+        wsEnabled: false,
         realtime: supabaseUrl && anonKey ? { url: supabaseUrl, anonKey } : null,
       });
     }
@@ -1961,6 +2314,16 @@ export async function handleWorkerApiRequest(
       return jsonResponse({ messages });
     }
 
+    if (path === '/api/user/gift-code/redeem' && method === 'POST') {
+      const uidOrRes = await requireUserUid();
+      if (uidOrRes instanceof Response) return uidOrRes;
+      const body = await readJsonBody(request);
+      const result = await store.redeemGiftCode(uidOrRes, String(body.code ?? ''));
+      if (!result.ok) return jsonResponse({ error: result.error }, 400);
+      const state = await store.getUserState(uidOrRes);
+      return jsonResponse({ ok: true, amount: result.amount, record: result.record, state });
+    }
+
     // Admin Auth Endpoints
     if (path === '/api/admin/auth/status' && method === 'GET') {
       const status = await store.getAdminAuthStatus();
@@ -2087,6 +2450,38 @@ export async function handleWorkerApiRequest(
       const result = await store.processTransaction(txId, action);
       if (!result.ok) return jsonResponse({ error: result.error }, 400);
       return jsonResponse({ ok: true, record: result.record });
+    }
+
+    if (path === '/api/admin/gift-codes' && method === 'GET') {
+      const deny = await requireAdmin();
+      if (deny) return deny;
+      const giftCodes = await store.getGiftCodes();
+      return jsonResponse({ ok: true, giftCodes });
+    }
+
+    if (path === '/api/admin/gift-codes' && method === 'POST') {
+      const deny = await requireAdmin();
+      if (deny) return deny;
+      const body = await readJsonBody(request);
+      const result = await store.createGiftCode({
+        code: String(body.code ?? ''),
+        amount: Number(body.amount),
+        maxLimit: Number(body.maxLimit),
+      });
+      if (!result.ok) return jsonResponse({ error: result.error }, 400);
+      const giftCodes = await store.getGiftCodes();
+      return jsonResponse({ ok: true, giftCode: result.giftCode, giftCodes });
+    }
+
+    const giftDelMatch = path.match(/^\/api\/admin\/gift-codes\/([^/]+)$/);
+    if (giftDelMatch && method === 'DELETE') {
+      const deny = await requireAdmin();
+      if (deny) return deny;
+      const id = decodeURIComponent(giftDelMatch[1]);
+      const result = await store.deleteGiftCode(id);
+      if (!result.ok) return jsonResponse({ error: result.error || 'Delete failed.' }, 400);
+      const giftCodes = await store.getGiftCodes();
+      return jsonResponse({ ok: true, giftCodes });
     }
 
     return jsonResponse({ error: `API route not found: ${method} ${path}` }, 404);

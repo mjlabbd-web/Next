@@ -6,8 +6,10 @@ import {
   Ban,
   CheckCircle2,
   ClipboardCopy,
+  Copy,
   Database,
   Eye,
+  Gift,
   LayoutDashboard,
   Link2,
   Lock,
@@ -22,6 +24,7 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
   Users,
   Wallet,
   XCircle,
@@ -31,14 +34,26 @@ import type {
   AdminStats,
   AppSettings,
   BankWallet,
+  GiftCodeItem,
   InvestmentPlan,
   TransactionRecord,
   UserAccount,
 } from '../types';
 import { NexasLogo } from '../components/BrandLogo';
-import { fetchRealtimeConfig, subscribeSupabaseRealtime } from '../lib/realtime';
+import {
+  broadcastSyncSignal,
+  fetchRealtimeConfig,
+  subscribeSupabaseRealtime,
+} from '../lib/realtime';
 
-type AdminTab = 'overview' | 'users' | 'settings' | 'transactions' | 'plans' | 'sql';
+type AdminTab =
+  | 'overview'
+  | 'users'
+  | 'settings'
+  | 'transactions'
+  | 'plans'
+  | 'gift-codes'
+  | 'sql';
 
 interface DashboardPayload {
   stats: AdminStats;
@@ -46,6 +61,7 @@ interface DashboardPayload {
   transactions: TransactionRecord[];
   plans: InvestmentPlan[];
   settings: AppSettings;
+  giftCodes?: GiftCodeItem[];
   activePlansByUser: Record<string, number>;
 }
 
@@ -137,6 +153,12 @@ export function AdminPage() {
   // Editable plan map
   const [planDrafts, setPlanDrafts] = useState<Record<string, InvestmentPlan>>({});
 
+  // Gift Code Generator form state
+  const [giftCodeInput, setGiftCodeInput] = useState('');
+  const [giftAmountInput, setGiftAmountInput] = useState('50');
+  const [giftLimitInput, setGiftLimitInput] = useState('20');
+  const [giftSubmitting, setGiftSubmitting] = useState(false);
+
   const wsRef = useRef<WebSocket | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -204,47 +226,11 @@ export function AdminPage() {
     }
   }, [authStatus.authenticated, token, fetchDashboard, searchUid]);
 
-  // Real-time WebSocket + Supabase Realtime connection for Admin Panel
+  // Real-time WebSocket (when supported) + Supabase Realtime connection for Admin Panel
   useEffect(() => {
     if (!authStatus.authenticated || !token) return;
 
     let ws: WebSocket | null = null;
-    try {
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        setWsConnected(true);
-        ws?.send(JSON.stringify({ type: 'auth_admin', token }));
-      };
-
-      ws.onmessage = (evt) => {
-        try {
-          const msg = JSON.parse(evt.data) as { type?: string };
-          if (
-            msg.type === 'admin:refresh' ||
-            msg.type === 'settings:updated' ||
-            msg.type === 'plans:updated'
-          ) {
-            void fetchDashboard();
-          }
-        } catch {
-          // ignore
-        }
-      };
-
-      ws.onerror = () => {
-        setWsConnected(false);
-      };
-
-      ws.onclose = () => {
-        setWsConnected(false);
-      };
-    } catch {
-      ws = null;
-    }
-
     let cancelled = false;
     let cleanupSupabase: (() => void) | null = null;
     let debounceTimer: number | null = null;
@@ -256,8 +242,50 @@ export function AdminPage() {
       }, 220);
     };
 
+    const connectWebSocket = () => {
+      try {
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+        wsRef.current = ws;
+
+        ws.onopen = () => {
+          setWsConnected(true);
+          ws?.send(JSON.stringify({ type: 'auth_admin', token }));
+        };
+
+        ws.onmessage = (evt) => {
+          try {
+            const msg = JSON.parse(evt.data) as { type?: string };
+            if (
+              msg.type === 'admin:refresh' ||
+              msg.type === 'settings:updated' ||
+              msg.type === 'plans:updated'
+            ) {
+              void fetchDashboard();
+            }
+          } catch {
+            // ignore
+          }
+        };
+
+        ws.onerror = () => {
+          setWsConnected(false);
+        };
+
+        ws.onclose = () => {
+          setWsConnected(false);
+        };
+      } catch {
+        ws = null;
+      }
+    };
+
     void fetchRealtimeConfig().then((cfg) => {
-      if (cancelled || !cfg) return;
+      if (cancelled) return;
+      if (cfg?.wsEnabled !== false) {
+        connectWebSocket();
+      }
+      if (!cfg) return;
       cleanupSupabase = subscribeSupabaseRealtime(cfg, 'admin-live-sync', {
         onAnyChange: scheduleRefresh,
         onStatusChange: (connected) => {
@@ -407,6 +435,7 @@ export function AdminPage() {
       void openUserAccount(data.user);
     }
     setAdjustNote('');
+    void broadcastSyncSignal('admin');
     showToast(
       `${operation === 'add' ? 'Added' : 'Deducted'} ৳${amt} ${
         operation === 'add' ? 'to' : 'from'
@@ -437,6 +466,7 @@ export function AdminPage() {
     if (inspectingUser && inspectingUser.user.id === target.id) {
       setInspectingUser((prev) => (prev ? { ...prev, user: data.user } : prev));
     }
+    void broadcastSyncSignal('admin');
     showToast(
       nextBan
         ? `User ${target.id} has been BANNED.`
@@ -462,6 +492,7 @@ export function AdminPage() {
       return;
     }
     setSettingsForm(data.settings);
+    void broadcastSyncSignal('admin');
     showToast('Settings saved & pushed live to all users!');
     void fetchDashboard();
   };
@@ -481,6 +512,7 @@ export function AdminPage() {
       showToast(data.error || 'Failed to process transaction.');
       return;
     }
+    void broadcastSyncSignal('admin');
     showToast(
       action === 'approve'
         ? `Transaction ${txId} approved & synced!`
@@ -514,7 +546,82 @@ export function AdminPage() {
       showToast(data.error || 'Failed to update plan.');
       return;
     }
+    void broadcastSyncSignal('admin');
     showToast(`${draft.title} updated & pushed live!`);
+    void fetchDashboard();
+  };
+
+  const handleGenerateRandomCode = () => {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let suffix = '';
+    for (let i = 0; i < 6; i += 1) {
+      suffix += chars[Math.floor(Math.random() * chars.length)];
+    }
+    setGiftCodeInput(`NE-${suffix}`);
+  };
+
+  const handleCreateGiftCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token || giftSubmitting) return;
+    const cleanCode = giftCodeInput.trim().toUpperCase();
+    const amt = Number(giftAmountInput);
+    const limit = Number(giftLimitInput);
+    if (!cleanCode || cleanCode.length < 3) {
+      showToast('Enter a valid Gift Code (min 3 characters).');
+      return;
+    }
+    if (!Number.isFinite(amt) || amt <= 0) {
+      showToast('Enter a valid Gift Amount.');
+      return;
+    }
+    if (!Number.isFinite(limit) || limit < 1) {
+      showToast('Enter a valid User Limit (min 1).');
+      return;
+    }
+
+    setGiftSubmitting(true);
+    try {
+      const res = await fetch('/api/admin/gift-codes', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          code: cleanCode,
+          amount: amt,
+          maxLimit: Math.floor(limit),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || 'Failed to save gift code.');
+        return;
+      }
+      setGiftCodeInput('');
+      void broadcastSyncSignal('admin');
+      showToast(`Gift Code ${cleanCode} (৳${amt} · Limit ${Math.floor(limit)}) saved & live!`);
+      void fetchDashboard();
+    } catch {
+      showToast('Network error saving gift code.');
+    } finally {
+      setGiftSubmitting(false);
+    }
+  };
+
+  const handleDeleteGiftCode = async (giftId: string, codeLabel: string) => {
+    if (!token) return;
+    const res = await fetch(`/api/admin/gift-codes/${encodeURIComponent(giftId)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || 'Failed to delete gift code.');
+      return;
+    }
+    void broadcastSyncSignal('admin');
+    showToast(`Gift Code ${codeLabel} deleted.`);
     void fetchDashboard();
   };
 
@@ -610,6 +717,12 @@ export function AdminPage() {
       badge: (stats?.pendingDeposits ?? 0) + (stats?.pendingWithdrawals ?? 0),
     },
     { id: 'plans', label: 'Packages', icon: PackageCheck },
+    {
+      id: 'gift-codes',
+      label: 'Gift Code Generate',
+      icon: Gift,
+      badge: dashboard?.giftCodes?.filter((g) => g.isActive && g.claimedCount < g.maxLimit).length,
+    },
     { id: 'sql', label: 'Supabase SQL', icon: Database },
   ];
 
@@ -711,13 +824,76 @@ export function AdminPage() {
         {/* ── TAB 1: OVERVIEW ────────────────────────────────── */}
         {activeTab === 'overview' && stats && (
           <div className="space-y-5">
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <div className="grid grid-cols-2 lg:grid-cols-3 gap-3.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setTxFilter('deposit');
+                  setActiveTab('transactions');
+                }}
+                className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm text-left hover:border-emerald-400 transition-colors cursor-pointer"
+              >
+                <div className="w-11 h-11 rounded-2xl bg-emerald-50 text-[#067b48] flex items-center justify-center mb-3">
+                  <ArrowDownLeft className="w-6 h-6" />
+                </div>
+                <div className="text-[12.5px] font-semibold text-slate-500">
+                  Total Deposit (মোট ডিপোজিট)
+                </div>
+                <div className="text-[26px] font-extrabold text-slate-900 tabular-nums mt-0.5">
+                  ৳{stats.totalDepositsApproved.toFixed(0)}
+                </div>
+                <div className="text-[11.5px] text-emerald-700 font-semibold mt-1 tabular-nums">
+                  {stats.totalDepositsApprovedCount ?? 0} Approved · {stats.pendingDeposits} Pending
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('plans')}
+                className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm text-left hover:border-emerald-400 transition-colors cursor-pointer"
+              >
+                <div className="w-11 h-11 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mb-3">
+                  <PackageCheck className="w-6 h-6" />
+                </div>
+                <div className="text-[12.5px] font-semibold text-slate-500">
+                  Total Plan Buy (মোট প্ল্যান ক্রয়)
+                </div>
+                <div className="text-[26px] font-extrabold text-slate-900 tabular-nums mt-0.5">
+                  {stats.totalPackagesBought}
+                </div>
+                <div className="text-[11.5px] text-blue-700 font-semibold mt-1 tabular-nums">
+                  ৳{stats.totalInvestedVolume.toFixed(0)} Total Invested
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setTxFilter('deposit');
+                  setActiveTab('transactions');
+                }}
+                className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm text-left hover:border-emerald-400 transition-colors cursor-pointer"
+              >
+                <div className="w-11 h-11 rounded-2xl bg-purple-50 text-purple-600 flex items-center justify-center mb-3">
+                  <Users className="w-6 h-6" />
+                </div>
+                <div className="text-[12.5px] font-semibold text-slate-500">
+                  Recharge Users (রিচার্জ ইউজার)
+                </div>
+                <div className="text-[26px] font-extrabold text-slate-900 tabular-nums mt-0.5">
+                  {stats.totalRechargedUsers ?? 0} জন
+                </div>
+                <div className="text-[11.5px] text-purple-700 font-semibold mt-1 tabular-nums">
+                  Total Recharged Accounts
+                </div>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setActiveTab('users')}
                 className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm text-left hover:border-emerald-400 transition-colors cursor-pointer"
               >
-                <div className="w-11 h-11 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mb-3">
+                <div className="w-11 h-11 rounded-2xl bg-slate-100 text-slate-700 flex items-center justify-center mb-3">
                   <Users className="w-6 h-6" />
                 </div>
                 <div className="text-[12.5px] font-semibold text-slate-500">
@@ -733,27 +909,8 @@ export function AdminPage() {
 
               <button
                 type="button"
-                onClick={() => setActiveTab('plans')}
-                className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm text-left hover:border-emerald-400 transition-colors cursor-pointer"
-              >
-                <div className="w-11 h-11 rounded-2xl bg-emerald-50 text-[#067b48] flex items-center justify-center mb-3">
-                  <PackageCheck className="w-6 h-6" />
-                </div>
-                <div className="text-[12.5px] font-semibold text-slate-500">
-                  Total Packages Bought
-                </div>
-                <div className="text-[26px] font-extrabold text-slate-900 tabular-nums mt-0.5">
-                  {stats.totalPackagesBought}
-                </div>
-                <div className="text-[11.5px] text-emerald-700 font-semibold mt-1 tabular-nums">
-                  ৳{stats.totalInvestedVolume.toFixed(0)} Invested
-                </div>
-              </button>
-
-              <button
-                type="button"
                 onClick={() => {
-                  setTxFilter('deposit');
+                  setTxFilter('pending');
                   setActiveTab('transactions');
                 }}
                 className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm text-left hover:border-emerald-400 transition-colors cursor-pointer"
@@ -767,8 +924,8 @@ export function AdminPage() {
                 <div className="text-[26px] font-extrabold text-slate-900 tabular-nums mt-0.5">
                   {stats.pendingDeposits}
                 </div>
-                <div className="text-[11.5px] text-slate-500 font-semibold mt-1 tabular-nums">
-                  ৳{stats.totalDepositsApproved.toFixed(0)} Approved
+                <div className="text-[11.5px] text-amber-700 font-semibold mt-1 tabular-nums">
+                  Awaiting Approval
                 </div>
               </button>
 
@@ -1664,6 +1821,166 @@ export function AdminPage() {
                 </div>
               </div>
             ))}
+          </div>
+        )}
+
+        {/* ── TAB 5B: GIFT CODE GENERATE ──────────────────────── */}
+        {activeTab === 'gift-codes' && (
+          <div className="grid grid-cols-1 lg:grid-cols-5 gap-5 items-start">
+            <form
+              onSubmit={handleCreateGiftCode}
+              className="lg:col-span-2 bg-white rounded-3xl p-5 sm:p-6 border border-slate-100 shadow-sm space-y-4"
+            >
+              <div className="flex items-center gap-3 pb-3 border-b border-slate-100">
+                <div className="w-11 h-11 rounded-2xl bg-emerald-50 text-[#067b48] flex items-center justify-center shrink-0">
+                  <Gift className="w-6 h-6" />
+                </div>
+                <div>
+                  <h2 className="text-[17px] font-bold text-slate-900">
+                    Gift Code Generate
+                  </h2>
+                  <p className="text-[12px] text-slate-500">
+                    Create a gift code with bonus amount & claim limit.
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-[12.5px] font-bold text-slate-700">
+                    Gift Code
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleGenerateRandomCode}
+                    className="text-[11.5px] font-bold text-[#067b48] hover:underline cursor-pointer"
+                  >
+                    Auto Generate
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={giftCodeInput}
+                  onChange={(e) => setGiftCodeInput(e.target.value.toUpperCase())}
+                  placeholder="e.g. NEXTEARN50"
+                  className="w-full h-11 px-3.5 rounded-xl border border-slate-200 text-[14.5px] font-mono-code font-bold uppercase tracking-wider focus:outline-none focus:border-[#067b48]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[12.5px] font-bold text-slate-700 mb-1.5">
+                    Gift Amount (৳)
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="any"
+                    value={giftAmountInput}
+                    onChange={(e) => setGiftAmountInput(e.target.value)}
+                    className="w-full h-11 px-3.5 rounded-xl border border-slate-200 text-[15px] font-bold tabular-nums focus:outline-none focus:border-[#067b48]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[12.5px] font-bold text-slate-700 mb-1.5">
+                    User Limit
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={giftLimitInput}
+                    onChange={(e) => setGiftLimitInput(e.target.value)}
+                    className="w-full h-11 px-3.5 rounded-xl border border-slate-200 text-[15px] font-bold tabular-nums focus:outline-none focus:border-[#067b48]"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={giftSubmitting}
+                className="w-full h-12 rounded-full bg-gradient-to-r from-[#041013] via-[#067b48] to-[#16c465] text-white font-bold text-[14.5px] inline-flex items-center justify-center gap-2 shadow-md cursor-pointer disabled:opacity-60"
+              >
+                <Save className="w-4 h-4" />
+                <span>{giftSubmitting ? 'Saving...' : 'Save Gift Code'}</span>
+              </button>
+            </form>
+
+            <div className="lg:col-span-3 bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+                <h3 className="text-[16px] font-bold text-slate-900">
+                  Saved Gift Codes ({dashboard?.giftCodes?.length ?? 0})
+                </h3>
+              </div>
+
+              {!dashboard?.giftCodes || dashboard.giftCodes.length === 0 ? (
+                <div className="p-8 text-center text-[13.5px] text-slate-500">
+                  No gift codes created yet. Generate one using the form.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {dashboard.giftCodes.map((gc) => {
+                    const isFull = gc.claimedCount >= gc.maxLimit;
+                    return (
+                      <div
+                        key={gc.id}
+                        className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="px-2.5 py-1 rounded-lg bg-[#041013] text-[#15df82] font-mono-code text-[13.5px] font-extrabold tracking-wider">
+                              {gc.code}
+                            </span>
+                            <span className="text-[15px] font-extrabold text-[#067b48] tabular-nums">
+                              ৳{gc.amount.toFixed(0)}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold ${
+                                isFull || !gc.isActive
+                                  ? 'bg-slate-100 text-slate-600'
+                                  : 'bg-emerald-100 text-emerald-700'
+                              }`}
+                            >
+                              {isFull ? 'Limit Reached' : 'Active'}
+                            </span>
+                          </div>
+                          <div className="text-[12px] text-slate-500 tabular-nums">
+                            Claimed: {gc.claimedCount} / {gc.maxLimit} users · Created{' '}
+                            {new Date(gc.createdAt).toLocaleDateString()}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(gc.code);
+                                showToast(`Copied: ${gc.code}`);
+                              } catch {
+                                showToast('Copy failed.');
+                              }
+                            }}
+                            className="px-3 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[12px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Copy</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteGiftCode(gc.id, gc.code)}
+                            className="px-3 h-9 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-[12px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Delete</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         )}
 

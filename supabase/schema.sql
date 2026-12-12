@@ -222,6 +222,26 @@ BEGIN
   END IF;
 END $$;
 
+-- 11. Gift Codes & Claims Tables
+CREATE TABLE IF NOT EXISTS public.nextearn_gift_codes (
+  id TEXT PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,
+  amount NUMERIC(12, 2) NOT NULL,
+  max_limit INTEGER NOT NULL DEFAULT 1,
+  claimed_count INTEGER NOT NULL DEFAULT 0,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.nextearn_gift_claims (
+  id TEXT PRIMARY KEY,
+  code_id TEXT NOT NULL REFERENCES public.nextearn_gift_codes(id) ON DELETE CASCADE,
+  user_uid TEXT NOT NULL REFERENCES public.nextearn_users(uid) ON DELETE CASCADE,
+  amount NUMERIC(12, 2) NOT NULL,
+  claimed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(code_id, user_uid)
+);
+
 -- Helpful indexes for fast UID, phone & transaction search
 CREATE INDEX IF NOT EXISTS idx_nextearn_users_phone ON public.nextearn_users(phone);
 CREATE INDEX IF NOT EXISTS idx_nextearn_tx_user_uid ON public.nextearn_transactions(user_uid);

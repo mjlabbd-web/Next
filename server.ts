@@ -266,6 +266,7 @@ async function startServer() {
         notices,
         messages,
         liveActivity,
+        wsEnabled: true,
         realtime: store.getRealtimePublicConfig(),
       });
     })
@@ -508,6 +509,25 @@ async function startServer() {
     })
   );
 
+  app.post(
+    '/api/user/gift-code/redeem',
+    requireUser,
+    asyncHandler(async (req: AuthedRequest, res) => {
+      const code = String(req.body?.code ?? '');
+      const result = await store.redeemGiftCode(req.userUid!, code);
+      if (!result.ok) {
+        res.status(400).json({ error: result.error });
+        return;
+      }
+      const state = await store.getUserState(req.userUid!);
+      if (state) {
+        broadcastToUser(req.userUid!, { type: 'user:state', state });
+      }
+      broadcastToAdmins({ type: 'admin:refresh' });
+      res.json({ ok: true, amount: result.amount, record: result.record, state });
+    })
+  );
+
   /* ── Admin Panel Endpoints ─────────────────────────────────── */
   app.get(
     '/api/admin/auth/status',
@@ -693,6 +713,49 @@ async function startServer() {
       }
       broadcastToAdmins({ type: 'admin:refresh' });
       res.json({ ok: true, record: result.record });
+    })
+  );
+
+  app.get(
+    '/api/admin/gift-codes',
+    requireAdmin,
+    asyncHandler(async (_req, res) => {
+      const giftCodes = await store.getGiftCodes();
+      res.json({ ok: true, giftCodes });
+    })
+  );
+
+  app.post(
+    '/api/admin/gift-codes',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const result = await store.createGiftCode({
+        code: String(req.body?.code ?? ''),
+        amount: Number(req.body?.amount),
+        maxLimit: Number(req.body?.maxLimit),
+      });
+      if (!result.ok) {
+        res.status(400).json({ error: result.error });
+        return;
+      }
+      const giftCodes = await store.getGiftCodes();
+      broadcastToAdmins({ type: 'admin:refresh' });
+      res.json({ ok: true, giftCode: result.giftCode, giftCodes });
+    })
+  );
+
+  app.delete(
+    '/api/admin/gift-codes/:id',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const result = await store.deleteGiftCode(String(req.params.id));
+      if (!result.ok) {
+        res.status(400).json({ error: result.error || 'Delete failed.' });
+        return;
+      }
+      const giftCodes = await store.getGiftCodes();
+      broadcastToAdmins({ type: 'admin:refresh' });
+      res.json({ ok: true, giftCodes });
     })
   );
 

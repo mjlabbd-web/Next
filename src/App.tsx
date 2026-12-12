@@ -45,8 +45,13 @@ import { PlanPage } from './pages/PlanPage';
 import { TeamPage } from './pages/TeamPage';
 import { DepositGatewayPage, DepositPage } from './pages/DepositPage';
 import { ProfilePage } from './pages/ProfilePage';
+import { GiftCodePage } from './pages/GiftCodePage';
 import { AdminPage } from './pages/AdminPage';
-import { fetchRealtimeConfig, subscribeSupabaseRealtime } from './lib/realtime';
+import {
+  broadcastSyncSignal,
+  fetchRealtimeConfig,
+  subscribeSupabaseRealtime,
+} from './lib/realtime';
 import {
   AddBankView,
   CommunityView,
@@ -277,73 +282,11 @@ function UserApp() {
     }
   }, [token, applyServerState]);
 
-  // Real-time WebSocket + Supabase Realtime sync from server & Admin Panel
+  // Real-time WebSocket (when supported) + Supabase Realtime sync from server & Admin Panel
   useEffect(() => {
     if (!state.isAuthenticated || !token) return;
 
     let ws: WebSocket | null = null;
-    try {
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        ws?.send(JSON.stringify({ type: 'auth', token }));
-      };
-
-      ws.onmessage = (evt) => {
-        try {
-          const msg = JSON.parse(evt.data) as {
-            type?: string;
-            state?: {
-              user: UserAccount;
-              activePlans: ActivePlan[];
-              records: TransactionRecord[];
-              wallets: BankWallet[];
-              plans: InvestmentPlan[];
-              settings: AppSettings;
-              notices: NoticeItem[];
-              messages: CommunityMessage[];
-              liveActivity?: LiveActivityEntry[];
-            };
-            settings?: AppSettings;
-            plans?: InvestmentPlan[];
-            notices?: NoticeItem[];
-            messages?: CommunityMessage[];
-            activity?: LiveActivityEntry;
-            liveActivity?: LiveActivityEntry[];
-          };
-
-          if (msg.type === 'user:state' && msg.state) {
-            applyServerState(msg.state);
-          } else if (msg.type === 'settings:updated' && msg.settings) {
-            setState((prev) => ({ ...prev, settings: msg.settings! }));
-          } else if (msg.type === 'plans:updated' && msg.plans) {
-            setState((prev) => ({ ...prev, plans: msg.plans! }));
-          } else if (msg.type === 'notices:updated' && msg.notices) {
-            setState((prev) => ({ ...prev, notices: msg.notices! }));
-          } else if (msg.type === 'messages:updated' && msg.messages) {
-            setState((prev) => ({ ...prev, messages: msg.messages! }));
-          } else if (msg.type === 'activity:created' && msg.activity) {
-            setState((prev) => ({
-              ...prev,
-              liveActivity: [msg.activity!, ...prev.liveActivity].slice(0, 12),
-            }));
-          } else if (msg.type === 'activity:sync' && msg.liveActivity) {
-            setState((prev) => ({ ...prev, liveActivity: msg.liveActivity! }));
-          }
-        } catch {
-          // ignore malformed frames
-        }
-      };
-
-      ws.onerror = () => {
-        // Ignore WebSocket errors when running on serverless Workers
-      };
-    } catch {
-      ws = null;
-    }
-
     let cancelled = false;
     let cleanupSupabase: (() => void) | null = null;
     let debounceTimer: number | null = null;
@@ -355,8 +298,76 @@ function UserApp() {
       }, 220);
     };
 
+    const connectWebSocket = () => {
+      try {
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+        wsRef.current = ws;
+
+        ws.onopen = () => {
+          ws?.send(JSON.stringify({ type: 'auth', token }));
+        };
+
+        ws.onmessage = (evt) => {
+          try {
+            const msg = JSON.parse(evt.data) as {
+              type?: string;
+              state?: {
+                user: UserAccount;
+                activePlans: ActivePlan[];
+                records: TransactionRecord[];
+                wallets: BankWallet[];
+                plans: InvestmentPlan[];
+                settings: AppSettings;
+                notices: NoticeItem[];
+                messages: CommunityMessage[];
+                liveActivity?: LiveActivityEntry[];
+              };
+              settings?: AppSettings;
+              plans?: InvestmentPlan[];
+              notices?: NoticeItem[];
+              messages?: CommunityMessage[];
+              activity?: LiveActivityEntry;
+              liveActivity?: LiveActivityEntry[];
+            };
+
+            if (msg.type === 'user:state' && msg.state) {
+              applyServerState(msg.state);
+            } else if (msg.type === 'settings:updated' && msg.settings) {
+              setState((prev) => ({ ...prev, settings: msg.settings! }));
+            } else if (msg.type === 'plans:updated' && msg.plans) {
+              setState((prev) => ({ ...prev, plans: msg.plans! }));
+            } else if (msg.type === 'notices:updated' && msg.notices) {
+              setState((prev) => ({ ...prev, notices: msg.notices! }));
+            } else if (msg.type === 'messages:updated' && msg.messages) {
+              setState((prev) => ({ ...prev, messages: msg.messages! }));
+            } else if (msg.type === 'activity:created' && msg.activity) {
+              setState((prev) => ({
+                ...prev,
+                liveActivity: [msg.activity!, ...prev.liveActivity].slice(0, 12),
+              }));
+            } else if (msg.type === 'activity:sync' && msg.liveActivity) {
+              setState((prev) => ({ ...prev, liveActivity: msg.liveActivity! }));
+            }
+          } catch {
+            // ignore malformed frames
+          }
+        };
+
+        ws.onerror = () => {
+          // Ignore WebSocket errors when running on serverless Workers
+        };
+      } catch {
+        ws = null;
+      }
+    };
+
     void fetchRealtimeConfig().then((cfg) => {
-      if (cancelled || !cfg) return;
+      if (cancelled) return;
+      if (cfg?.wsEnabled !== false) {
+        connectWebSocket();
+      }
+      if (!cfg) return;
       cleanupSupabase = subscribeSupabaseRealtime(cfg, `user-sync-${state.user.id}`, {
         userUid: state.user.id,
         onAnyChange: scheduleRefresh,
@@ -477,6 +488,9 @@ function UserApp() {
       }
       setActivePage('home');
       setWelcomeNotificationOpen(true);
+      if (payload.isSignup) {
+        void broadcastSyncSignal('user');
+      }
       showToast(
         payload.isSignup
           ? `Registration successful! ৳${nextState.settings.regBonus} bonus credited.`
@@ -528,6 +542,7 @@ function UserApp() {
       if (data.state) {
         applyServerState(data.state as Parameters<typeof applyServerState>[0]);
       }
+      void broadcastSyncSignal('user');
       return { ok: true };
     } catch {
       return { ok: false, message: 'Network error.' };
@@ -554,6 +569,7 @@ function UserApp() {
       if (data.state) {
         applyServerState(data.state as Parameters<typeof applyServerState>[0]);
       }
+      void broadcastSyncSignal('user');
       showToast(
         lang === 'bn'
           ? `${plan.title} সফলভাবে সক্রিয় হয়েছে!`
@@ -591,6 +607,7 @@ function UserApp() {
       if (data.state) {
         applyServerState(data.state as Parameters<typeof applyServerState>[0]);
       }
+      void broadcastSyncSignal('user');
       const amt = (data.record as { amount?: number } | undefined)?.amount ?? 0;
       showToast(
         lang === 'bn'
@@ -626,6 +643,7 @@ function UserApp() {
       if (data.state) {
         applyServerState(data.state as Parameters<typeof applyServerState>[0]);
       }
+      void broadcastSyncSignal('user');
       showToast(
         lang === 'bn'
           ? `BDT ${amount.toFixed(2)} উত্তোলনের অনুরোধ জমা হয়েছে!`
@@ -704,9 +722,49 @@ function UserApp() {
           ...prev,
           messages: data.messages as CommunityMessage[],
         }));
+        void broadcastSyncSignal('user');
       }
     } catch {
       showToast('Network error.');
+    }
+  };
+
+  const handleRedeemGiftCode = async (
+    code: string
+  ): Promise<{ ok: boolean; amount?: number; message: string }> => {
+    try {
+      const res = await fetch('/api/user/gift-code/redeem', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ code }),
+      });
+      const data = await parseJsonSafe(res);
+      if (!res.ok) {
+        return {
+          ok: false,
+          message: String(data.error || 'Invalid gift code.'),
+        };
+      }
+      if (data.state) {
+        applyServerState(data.state as Parameters<typeof applyServerState>[0]);
+      }
+      void broadcastSyncSignal('user');
+      const amt = Number(data.amount ?? 0);
+      const msg =
+        lang === 'bn'
+          ? `অভিনন্দন! +৳${amt.toFixed(2)} গিফট বোনাস আপনার ব্যালেন্সে যোগ হয়েছে।`
+          : `Congratulations! +৳${amt.toFixed(2)} gift bonus credited to your account.`;
+      showToast(msg);
+      return { ok: true, amount: amt, message: msg };
+    } catch {
+      return {
+        ok: false,
+        message: lang === 'bn' ? 'নেটওয়ার্ক সমস্যা, আবার চেষ্টা করুন।' : 'Network error.',
+      };
     }
   };
 
@@ -823,7 +881,8 @@ function UserApp() {
     'https://t.me/NextearnSupport'
   );
 
-  const isStandaloneGateway = activePage === 'deposit-gateway';
+  const isStandaloneGateway =
+    activePage === 'deposit-gateway' || activePage === 'gift-code';
 
   return (
     <div className={`user-no-copy min-h-screen bg-[#f1f5f9] ${isStandaloneGateway ? '' : 'lg:pl-64'}`}>
@@ -831,6 +890,7 @@ function UserApp() {
         {activePage === 'home' && (
           <HomePage
             user={state.user}
+            plans={state.plans}
             notices={state.notices}
             records={state.records}
             liveActivity={state.liveActivity}
@@ -957,6 +1017,14 @@ function UserApp() {
             onNavigate={handleNavigate}
           />
         )}
+        {activePage === 'gift-code' && (
+          <GiftCodePage
+            records={state.records}
+            lang={lang}
+            onBack={() => handleNavigate('home')}
+            onRedeem={handleRedeemGiftCode}
+          />
+        )}
       </main>
 
       {!isStandaloneGateway && (
@@ -1027,7 +1095,7 @@ function UserApp() {
               <X className="w-5 h-5" />
             </button>
             <img
-              src="/assets/aistudio/IMG_20261212_001423_908_c6091fa6.jpg"
+              src="/src/assets/images/company_profile_clean_1797034979531.jpg"
               alt={t.companyProfile}
               referrerPolicy="no-referrer"
               className="w-full h-auto block rounded-2xl object-contain"

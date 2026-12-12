@@ -70,3 +70,22 @@
   user-select: text;
   -webkit-touch-callout: default;
 }
+
+@keyframes liveActivityUp {
+  0% {
+    transform: translateY(0%);
+  }
+  100% {
+    transform: translateY(-50%);
+  }
+}
+
+.animate-live-up {
+  animation: liveActivityUp 20s linear infinite;
+  will-change: transform;
+}
+
+.animate-live-up:hover {
+  animation-play-state: paused;
+}
+

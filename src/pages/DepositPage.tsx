@@ -111,7 +111,7 @@ export function DepositPage({
       setProceeding(false);
       onOpenGateway(Math.round(val), method);
       window.scrollTo({ top: 0, behavior: 'smooth' });
-    }, 1000);
+    }, 1500);
   };
 
   return (
@@ -295,6 +295,82 @@ export function DepositPage({
           </div>
         </div>
       </div>
+
+      {/* GoPay-Style 1.5s Gateway Loading Screen */}
+      {proceeding && (
+        <div className="fixed inset-0 z-[80] bg-[#f2f4f8] flex flex-col">
+          <header className="bg-[#242c3c] text-white px-4 h-14 flex items-center justify-between shadow-sm shrink-0">
+            <div className="flex items-center gap-3 min-w-0">
+              <ShieldCheck className="w-5 h-5 text-[#15df82] shrink-0" />
+              <div className="min-w-0">
+                <div className="text-[14.5px] font-bold leading-tight text-white">
+                  GoPay
+                </div>
+                <div className="text-[11px] text-slate-300 truncate leading-tight">
+                  cashier.go-go-pay.com
+                </div>
+              </div>
+            </div>
+            <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-white/10 text-emerald-300">
+              {lang === 'bn' ? 'নিরাপদ সংযোগ' : 'Secure'}
+            </span>
+          </header>
+
+          <div className="flex-1 flex items-center justify-center p-5">
+            <div className="bg-white rounded-2xl p-6 max-w-sm w-full shadow-[0_6px_28px_rgba(15,23,42,0.08)] border border-slate-200/80 text-center">
+              <div className="flex items-center justify-center gap-2.5 mb-5">
+                <div className="w-10 h-10 rounded-xl border border-slate-100 bg-white p-1 flex items-center justify-center shadow-xs">
+                  <img
+                    src={isBkash ? BKASH_LOGO : NAGAD_LOGO}
+                    alt={isBkash ? 'bKash' : 'Nagad'}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+                <span className="text-[16px] font-extrabold text-slate-900">
+                  {isBkash ? 'bKash' : 'Nagad'} · GoPay
+                </span>
+              </div>
+
+              <div className="relative w-16 h-16 mx-auto mb-4 flex items-center justify-center">
+                <div
+                  className={`absolute inset-0 rounded-full border-4 border-t-transparent animate-spin ${
+                    isBkash ? 'border-[#e2136e]' : 'border-[#e83c17]'
+                  }`}
+                />
+                <ShieldCheck
+                  className={`w-7 h-7 ${
+                    isBkash ? 'text-[#e2136e]' : 'text-[#e83c17]'
+                  }`}
+                />
+              </div>
+
+              <div className="text-[22px] font-extrabold text-slate-900 tabular-nums">
+                BDT {Math.round(Number(amount) || 0).toLocaleString('en-US')}
+              </div>
+
+              <p className="text-[14px] font-bold text-slate-800 mt-2">
+                {lang === 'bn'
+                  ? 'GoPay পেমেন্ট গেটওয়ে চালু হচ্ছে...'
+                  : 'Opening GoPay Payment Gateway...'}
+              </p>
+              <p className="text-[12px] text-slate-500 mt-1">
+                {lang === 'bn'
+                  ? 'অনুগ্রহ করে ১-২ সেকেন্ড অপেক্ষা করুন'
+                  : 'Please wait 1-2 seconds'}
+              </p>
+
+              <div className="mt-5 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                <div
+                  className={`h-full w-2/3 rounded-full animate-pulse ${
+                    isBkash ? 'bg-[#e2136e]' : 'bg-[#e83c17]'
+                  }`}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

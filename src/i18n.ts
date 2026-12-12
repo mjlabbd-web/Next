@@ -14,6 +14,7 @@ export const TRANSLATIONS = {
     deposit: 'Deposit',
     withdraw: 'Withdraw',
     myProduct: 'My Product',
+    giftCode: 'Gift Code',
     records: 'Records',
     earnings: 'Earnings',
     banned: 'Banned',
@@ -189,6 +190,14 @@ export const TRANSLATIONS = {
     appDownloadDesc:
       'Install Nextearn on your home screen for instant one-tap access and real-time payout alerts.',
     installNow: 'Download / Install Now',
+    // Gift Code page
+    giftHi: 'Hi',
+    giftHeroSub: 'We have a gift for you',
+    giftEnterPrompt: 'Please enter the gift code below',
+    giftPlaceholder: 'Please enter gift code',
+    giftReceiveBtn: 'Receive',
+    giftHistory: 'History',
+    giftNoData: 'No data',
   },
   bn: {
     brandName: 'Nextearn',
@@ -203,6 +212,7 @@ export const TRANSLATIONS = {
     deposit: 'ডিপোজিট',
     withdraw: 'উত্তোলন',
     myProduct: 'আমার প্রোডাক্ট',
+    giftCode: 'গিফট কোড',
     records: 'রেকর্ডস',
     earnings: 'আয়',
     banned: 'ব্যান করা হয়েছে',
@@ -378,6 +388,14 @@ export const TRANSLATIONS = {
     appDownloadDesc:
       'তাৎক্ষণিক অ্যাক্সেস ও লাইভ পেমেন্ট অ্যালার্ট পেতে হোম স্ক্রিনে Nextearn অ্যাপটি ইনস্টল করুন।',
     installNow: 'ডাউনলোড / ইনস্টল করুন',
+    // Gift Code page
+    giftHi: 'হাই',
+    giftHeroSub: 'আপনার জন্য আমাদের একটি গিফট আছে',
+    giftEnterPrompt: 'নিচে আপনার গিফট কোডটি লিখুন',
+    giftPlaceholder: 'গিফট কোড লিখুন',
+    giftReceiveBtn: 'গ্রহণ করুন',
+    giftHistory: 'হিস্টোরি',
+    giftNoData: 'কোনো ডেটা নেই',
   },
 } as const;
 

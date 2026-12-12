@@ -56,7 +56,7 @@ export function PlanPage({ plans, user, lang, onBuyPlan, onNavigate }: PlanPageP
             {/* Card Title & Subtitle */}
             <div className="text-center mb-3.5">
               <h2 className="text-[16px] font-bold text-[#0f172a] tracking-tight tabular-nums">
-                {plan.title} ({plan.purchasedCount}/{plan.maxLimit}) ({plan.purchasedCount}/{plan.maxLimit}) ({plan.purchasedCount}/{plan.maxLimit})
+                {plan.title} ({plan.purchasedCount}/{plan.maxLimit})
               </h2>
               <p className="text-[12px] font-semibold text-[#e54d38] mt-0.5">
                 {t.planSubtitle}

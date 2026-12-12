@@ -14,7 +14,8 @@ export type AppPage =
   | 'earnings'
   | 'community'
   | 'customer-service'
-  | 'add-bank';
+  | 'add-bank'
+  | 'gift-code';
 
 export interface UserAccount {
   id: string;
@@ -131,6 +132,17 @@ export interface LiveActivityEntry {
   timeAgo: string;
 }
 
+export interface GiftCodeItem {
+  id: string;
+  code: string;
+  amount: number;
+  maxLimit: number;
+  claimedCount: number;
+  claimedBy?: string[];
+  isActive: boolean;
+  createdAt: string;
+}
+
 export interface AdminStats {
   totalUsers: number;
   bannedUsers: number;
@@ -139,6 +151,8 @@ export interface AdminStats {
   pendingDeposits: number;
   pendingWithdrawals: number;
   totalDepositsApproved: number;
+  totalDepositsApprovedCount?: number;
+  totalRechargedUsers?: number;
   totalWithdrawalsApproved: number;
   storageMode: 'supabase' | 'local';
   supabaseRealtimeConnected: boolean;

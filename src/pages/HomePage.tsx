@@ -12,9 +12,9 @@ import {
   Download,
   Eye,
   EyeOff,
+  Gift,
   Globe,
   Headset,
-  Megaphone,
   PackageCheck,
   Users,
   Wallet,
@@ -22,6 +22,7 @@ import {
 import {
   AppPage,
   AppSettings,
+  InvestmentPlan,
   Language,
   LiveActivityEntry,
   NoticeItem,
@@ -81,6 +82,41 @@ const LIVE_FEED_POOL: Omit<LiveActivityEntry, 'id'>[] = [
     amount: 600,
     timeAgo: '4m ago',
   },
+  {
+    userLabel: '014****218',
+    category: 'Withdraw',
+    detail: 'Nagad Payout',
+    amount: 1650,
+    timeAgo: '5m ago',
+  },
+  {
+    userLabel: '018****945',
+    category: 'Team Commission',
+    detail: 'Level 1 (21%)',
+    amount: 734.79,
+    timeAgo: '6m ago',
+  },
+  {
+    userLabel: '019****412',
+    category: 'Deposit',
+    detail: 'Nagad Recharge',
+    amount: 3499,
+    timeAgo: '7m ago',
+  },
+  {
+    userLabel: '017****663',
+    category: 'Withdraw',
+    detail: 'bKash Payout',
+    amount: 2400,
+    timeAgo: '8m ago',
+  },
+  {
+    userLabel: '016****802',
+    category: 'Team Commission',
+    detail: 'Level 3 (1%)',
+    amount: 86.99,
+    timeAgo: '9m ago',
+  },
 ];
 
 const CARTOON_AVATAR = '/src/assets/images/cartoon_member_avatar_1796918562954.jpg';
@@ -107,6 +143,7 @@ function toSafeExternalUrl(rawValue: string | undefined, fallback: string): stri
 
 interface HomePageProps {
   user: UserAccount;
+  plans?: InvestmentPlan[];
   notices: NoticeItem[];
   records?: TransactionRecord[];
   liveActivity?: LiveActivityEntry[];
@@ -121,6 +158,7 @@ interface HomePageProps {
 
 export function HomePage({
   user,
+  plans = [],
   notices,
   records = [],
   liveActivity = [],
@@ -190,8 +228,7 @@ export function HomePage({
   const totalBalance =
     user.mainBalance + user.profitBalance + user.bonusBalance;
   const unreadCount = notices.filter((n) => n.unread).length;
-  const latestNoticeText =
-    settings?.latestNotice || notices[0]?.message || '';
+  const featuredPlans = plans.slice(0, 4);
 
   const formatMoney = (val: number) =>
     hideBalance ? '••••••' : val.toFixed(2);
@@ -416,7 +453,7 @@ export function HomePage({
 
       {/* Main Content Container */}
       <div className="max-w-5xl mx-auto px-4 sm:px-6 -mt-8 relative z-20 space-y-4">
-        {/* White Floating Quick Actions Card: Deposit, Withdraw, My Product, App Download */}
+        {/* White Floating Quick Actions Card: Deposit, Withdraw, Gift Code, App Download */}
         <div className="bg-white rounded-[20px] shadow-[0_8px_28px_rgba(15,23,42,0.08)] py-4 px-1.5 grid grid-cols-4 divide-x divide-slate-200/80 border border-slate-100">
           <button
             onClick={() => onNavigate('deposit')}
@@ -443,14 +480,14 @@ export function HomePage({
           </button>
 
           <button
-            onClick={() => onNavigate('my-plan')}
+            onClick={() => onNavigate('gift-code')}
             className="flex flex-col items-center justify-center gap-2 py-1 px-1 group cursor-pointer"
           >
             <div className="w-[44px] h-[44px] rounded-[14px] bg-[#067b48] text-white flex items-center justify-center shadow-sm shadow-emerald-600/25 group-active:scale-95 transition-transform">
-              <PackageCheck className="w-[20px] h-[20px]" strokeWidth={2} />
+              <Gift className="w-[20px] h-[20px]" strokeWidth={2} />
             </div>
             <span className="text-[11px] sm:text-[12px] font-bold text-[#0f172a] text-center leading-tight">
-              {t.myProduct}
+              {t.giftCode}
             </span>
           </button>
 
@@ -544,28 +581,79 @@ export function HomePage({
           </a>
         </div>
 
-        {/* Latest Notice Card */}
-        <div className="bg-white rounded-[18px] p-4 shadow-sm border border-slate-100">
-          <div className="flex items-center justify-between mb-2">
-            <div className="flex items-center gap-2">
-              <Megaphone className="w-[18px] h-[18px] text-[#ef4444]" strokeWidth={2.3} />
-              <h3 className="text-[15px] font-bold text-[#0f172a]">
-                {t.latestNotice}
-              </h3>
+        {/* 4 Compact Investment Plan Packages (2x2 Grid) above Live Activity */}
+        {featuredPlans.length > 0 && (
+          <section className="bg-white rounded-[20px] p-3.5 sm:p-4 shadow-sm border border-slate-100">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2">
+                <span className="w-7 h-7 rounded-xl bg-emerald-50 text-[#067b48] flex items-center justify-center">
+                  <PackageCheck className="w-4 h-4" />
+                </span>
+                <h3 className="text-[15px] font-bold text-[#0f172a]">
+                  {t.investmentPlans}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('plan')}
+                className="inline-flex items-center gap-1 text-[12.5px] font-bold text-[#067b48] hover:underline cursor-pointer"
+              >
+                <span>{t.more}</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
             </div>
-            <button
-              onClick={onOpenNotices}
-              className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#1668ff] hover:underline cursor-pointer"
-            >
-              <span>{t.more}</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <div className="flex items-start gap-2 text-[13px] text-slate-600 leading-snug">
-            <span className="w-2 h-2 rounded-full bg-[#1668ff] mt-1.5 shrink-0" />
-            <p>{latestNoticeText}</p>
-          </div>
-        </div>
+
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+              {featuredPlans.map((plan) => (
+                <div
+                  key={plan.id}
+                  onClick={() => onNavigate('plan')}
+                  className="rounded-[15px] border border-[#067b48]/35 bg-gradient-to-b from-white to-[#f6fef9] p-2.5 shadow-xs hover:border-[#067b48] transition-all flex flex-col justify-between cursor-pointer"
+                >
+                  <div>
+                    <div className="w-full h-[88px] rounded-xl bg-white border border-slate-100 overflow-hidden mb-2 flex items-center justify-center">
+                      <img
+                        src={plan.image}
+                        alt={plan.title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                    <h4 className="text-[13px] font-extrabold text-[#0f172a] truncate text-center">
+                      {plan.title}
+                    </h4>
+                  </div>
+
+                  <div className="mt-2 space-y-1 text-[11.5px] border-t border-dashed border-slate-200 pt-1.5">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-slate-500">{t.priceLabel}</span>
+                      <span className="font-extrabold text-[#0f172a] tabular-nums">
+                        ৳{plan.price}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-slate-500">{t.dailyLabel}</span>
+                      <span className="font-extrabold text-[#067b48] tabular-nums">
+                        ৳{plan.dailyIncome}
+                      </span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onNavigate('plan');
+                    }}
+                    className="w-full mt-2.5 h-[32px] rounded-full bg-gradient-to-r from-[#041013] via-[#067b48] to-[#16c465] text-white font-bold text-[11.5px] tracking-wide shadow-xs hover:brightness-110 active:scale-[0.98] transition-all cursor-pointer"
+                  >
+                    {t.buyNow}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Live Deposit, Withdraw & Team Commission Movement */}
         <section className="bg-white rounded-[20px] p-4 shadow-sm border border-slate-100">
@@ -613,56 +701,88 @@ export function HomePage({
             ))}
           </div>
 
-          {/* Live Scrolling Movement List */}
-          <div className="divide-y divide-slate-100 max-h-[250px] overflow-y-auto pr-0.5">
-            {combinedFeed.slice(0, 6).map((entry) => {
-              const isDeposit = entry.category === 'Deposit';
-              const isWithdraw = entry.category === 'Withdraw';
+          {/* Live Upward Scrolling Movement List with Anime Profile Avatars */}
+          <div className="relative h-[264px] overflow-hidden pr-0.5">
+            {(() => {
+              const displayFeed = combinedFeed.slice(0, 8);
+              const scrollingItems =
+                displayFeed.length > 0 ? [...displayFeed, ...displayFeed] : [];
               return (
-                <div
-                  key={entry.id}
-                  className="py-2.5 flex items-center justify-between gap-3 transition-all"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                        isDeposit
-                          ? 'bg-emerald-50 text-emerald-600'
-                          : isWithdraw
-                          ? 'bg-rose-50 text-rose-600'
-                          : 'bg-purple-50 text-purple-600'
-                      }`}
-                    >
-                      {isDeposit ? (
-                        <ArrowDownLeft className="w-4 h-4" />
-                      ) : isWithdraw ? (
-                        <ArrowUpRight className="w-4 h-4" />
-                      ) : (
-                        <Users className="w-4 h-4" />
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-[13px] font-bold text-slate-900 truncate tabular-nums">
-                        {entry.userLabel} · {categoryLabel(entry.category)}
-                      </div>
-                      <div className="text-[11.5px] text-slate-500 truncate">
-                        {entry.detail} · {entry.timeAgo}
-                      </div>
-                    </div>
-                  </div>
+                <div className="animate-live-up divide-y divide-slate-100">
+                  {scrollingItems.map((entry, idx) => {
+                    const isDeposit = entry.category === 'Deposit';
+                    const isWithdraw = entry.category === 'Withdraw';
+                    return (
+                      <div
+                        key={`${entry.id}-${idx}`}
+                        className="py-2.5 flex items-center justify-between gap-3 transition-all"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="relative w-10 h-10 shrink-0">
+                            <img
+                              src={CARTOON_AVATAR}
+                              alt={entry.userLabel}
+                              referrerPolicy="no-referrer"
+                              className={`w-10 h-10 rounded-full object-cover border-2 bg-[#061c20] ${
+                                isDeposit
+                                  ? 'border-emerald-400'
+                                  : isWithdraw
+                                  ? 'border-rose-400'
+                                  : 'border-purple-400'
+                              }`}
+                            />
+                            <span
+                              className={`absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full border border-white flex items-center justify-center shadow-xs ${
+                                isDeposit
+                                  ? 'bg-emerald-500 text-white'
+                                  : isWithdraw
+                                  ? 'bg-rose-500 text-white'
+                                  : 'bg-purple-600 text-white'
+                              }`}
+                            >
+                              {isDeposit ? (
+                                <ArrowDownLeft className="w-2.5 h-2.5" strokeWidth={2.8} />
+                              ) : isWithdraw ? (
+                                <ArrowUpRight className="w-2.5 h-2.5" strokeWidth={2.8} />
+                              ) : (
+                                <Users className="w-2.5 h-2.5" strokeWidth={2.6} />
+                              )}
+                            </span>
+                          </div>
 
-                  <div className="text-right shrink-0">
-                    <div
-                      className={`text-[13.5px] font-extrabold tabular-nums ${
-                        isWithdraw ? 'text-rose-600' : 'text-emerald-600'
-                      }`}
-                    >
-                      {isWithdraw ? '-' : '+'}৳{entry.amount.toFixed(2)}
-                    </div>
-                  </div>
+                          <div className="min-w-0">
+                            <div className="text-[13px] font-bold text-slate-900 truncate tabular-nums">
+                              {entry.userLabel} · {categoryLabel(entry.category)}
+                            </div>
+                            <div className="text-[11.5px] text-slate-500 truncate">
+                              {entry.detail} · {entry.timeAgo}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <div
+                            className={`text-[13.5px] font-extrabold tabular-nums ${
+                              isWithdraw ? 'text-rose-600' : 'text-emerald-600'
+                            }`}
+                          >
+                            {isWithdraw ? '-' : '+'}৳{entry.amount.toFixed(2)}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               );
-            })}
+            })()}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-2.5 bg-gradient-to-b from-white to-transparent"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-4 bg-gradient-to-t from-white to-transparent"
+            />
           </div>
         </section>
       </div>
