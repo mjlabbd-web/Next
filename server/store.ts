@@ -259,7 +259,7 @@ function resolveActivePlanCreatedAt(id: string, rawCreatedAt: unknown): string {
       return new Date(parsed).toISOString();
     }
   }
-  const match = /^AP-(\d{10,})$/.exec(id);
+  const match = /^AP-(\d{10,})/.exec(id);
   if (match) {
     const ms = Number(match[1]);
     if (Number.isFinite(ms)) {
@@ -760,9 +760,10 @@ class NextearnStore {
     const existing = plans.find((p) => p.id === planId);
     if (!existing) return null;
 
+    const cleanTitle = patch.title !== undefined ? String(patch.title).trim() : '';
     const updated: InvestmentPlan = {
       ...existing,
-      title: patch.title !== undefined ? String(patch.title).trim() : existing.title,
+      title: cleanTitle || existing.title,
       price: patch.price !== undefined ? Math.max(100, Number(patch.price)) : existing.price,
       dailyIncome:
         patch.dailyIncome !== undefined
@@ -784,7 +785,7 @@ class NextearnStore {
         : updated.dailyIncome * updated.cycleDays;
 
     if (this.isSupabaseEnabled()) {
-      await this.getSupabase()
+      const { error } = await this.getSupabase()
         .from('nextearn_plans')
         .update({
           title: updated.title,
@@ -796,6 +797,9 @@ class NextearnStore {
           updated_at: new Date().toISOString(),
         })
         .eq('id', planId);
+      if (error) {
+        throw new Error(`Failed to update plan: ${error.message}`);
+      }
     } else {
       this.localDb.plans = this.localDb.plans.map((p) => (p.id === planId ? updated : p));
       this.saveLocalDb();
@@ -1361,6 +1365,29 @@ class NextearnStore {
       return { ok: false, error: 'Please enter a valid Transaction ID.' };
     }
 
+    if (this.isSupabaseEnabled()) {
+      const { data: dupTx } = await this.getSupabase()
+        .from('nextearn_transactions')
+        .select('id')
+        .eq('type', 'deposit')
+        .eq('trx_id', cleanTrx)
+        .in('status', ['Pending', 'Completed'])
+        .limit(1);
+      if (dupTx && dupTx.length > 0) {
+        return { ok: false, error: 'This Transaction ID has already been submitted.' };
+      }
+    } else {
+      const hasDup = this.localDb.transactions.some(
+        (t) =>
+          t.type === 'deposit' &&
+          (t.trxId || '').toUpperCase() === cleanTrx &&
+          (t.status === 'Pending' || t.status === 'Completed')
+      );
+      if (hasDup) {
+        return { ok: false, error: 'This Transaction ID has already been submitted.' };
+      }
+    }
+
     const record: TransactionRecord = {
       id: `TXN-${Math.floor(10000 + Math.random() * 89999)}`,
       userUid: user.id,
@@ -1560,7 +1587,7 @@ class NextearnStore {
 
     const plans = await this.getPlans();
     const plan = plans.find((p) => p.id === planId);
-    if (!plan) return { ok: false, error: 'Plan not found.' };
+    if (!plan || !plan.isActive) return { ok: false, error: 'Plan not found.' };
 
     if (user.mainBalance < plan.price) {
       return {
@@ -1569,6 +1596,9 @@ class NextearnStore {
       };
     }
 
+    const prevMain = user.mainBalance;
+    const prevInvested = user.investedBalance;
+    const prevPurchasedCount = plan.purchasedCount;
     user.mainBalance = Number((user.mainBalance - plan.price).toFixed(2));
     user.investedBalance = Number((user.investedBalance + plan.price).toFixed(2));
     plan.purchasedCount += 1;
@@ -1576,7 +1606,7 @@ class NextearnStore {
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const activePlan: ActivePlan = {
-      id: `AP-${nowMs}`,
+      id: `AP-${nowMs}-${Math.floor(100 + Math.random() * 899)}`,
       userUid: user.id,
       planId: plan.id,
       title: plan.title,
@@ -1624,11 +1654,6 @@ class NextearnStore {
         return { ok: false, error: 'Insufficient Main Balance or concurrent purchase detected.' };
       }
 
-      await sb
-        .from('nextearn_plans')
-        .update({ purchased_count: plan.purchasedCount })
-        .eq('id', plan.id);
-
       const { error: apErr } = await sb.from('nextearn_active_plans').insert({
         id: activePlan.id,
         user_uid: user.id,
@@ -1645,8 +1670,21 @@ class NextearnStore {
         created_at: nowIso,
       });
       if (apErr) {
+        await sb
+          .from('nextearn_users')
+          .update({
+            main_balance: prevMain,
+            invested_balance: prevInvested,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('uid', user.id);
         return { ok: false, error: `Failed to activate plan: ${apErr.message}` };
       }
+
+      await sb
+        .from('nextearn_plans')
+        .update({ purchased_count: prevPurchasedCount + 1 })
+        .eq('id', plan.id);
 
       await sb.from('nextearn_transactions').insert({
         id: planTx.id,
@@ -1677,10 +1715,12 @@ class NextearnStore {
         { level: 2, rate: COMMISSION_RATES.level2, label: 'Level 2 (3%)' },
         { level: 3, rate: COMMISSION_RATES.level3, label: 'Level 3 (1%)' },
       ];
+      const visitedUids = new Set<string>([user.id]);
       let currentRefUid = user.referredByUid ?? null;
 
       for (const tier of tiers) {
-        if (!currentRefUid) break;
+        if (!currentRefUid || visitedUids.has(currentRefUid)) break;
+        visitedUids.add(currentRefUid);
         const refUser = await this.getStoredUserByUid(currentRefUid);
         if (!refUser) break;
 
@@ -2454,7 +2494,14 @@ class NextearnStore {
         timeAgo: 'Just now',
       };
     } else if (tx.type === 'withdraw' && action === 'reject' && user) {
-      user.mainBalance = Number((user.mainBalance + tx.amount).toFixed(2));
+      const settings = await this.getSettings();
+      const unlocked =
+        user.rechargeBalance >= settings.minDeposit && user.investedBalance > 0;
+      if (unlocked) {
+        user.mainBalance = Number((user.mainBalance + tx.amount).toFixed(2));
+      } else {
+        user.profitBalance = Number((user.profitBalance + tx.amount).toFixed(2));
+      }
     } else if (tx.type === 'withdraw' && action === 'approve' && user) {
       activity = {
         id: `act-${tx.id}-done`,
@@ -2485,6 +2532,7 @@ class NextearnStore {
           .from('nextearn_users')
           .update({
             main_balance: user.mainBalance,
+            profit_balance: user.profitBalance,
             recharge_balance: user.rechargeBalance,
             updated_at: new Date().toISOString(),
           })

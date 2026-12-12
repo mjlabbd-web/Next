@@ -208,10 +208,24 @@ export function AdminPage() {
         setDashboard(data);
         setSettingsForm((prev) => prev ?? data.settings);
         setPlanDrafts((prev) => {
-          if (Object.keys(prev).length > 0) return prev;
-          const map: Record<string, InvestmentPlan> = {};
-          for (const p of data.plans) map[p.id] = p;
-          return map;
+          if (Object.keys(prev).length === 0) {
+            const map: Record<string, InvestmentPlan> = {};
+            for (const p of data.plans) map[p.id] = p;
+            return map;
+          }
+          const next = { ...prev };
+          for (const p of data.plans) {
+            if (!next[p.id]) {
+              next[p.id] = p;
+            } else {
+              next[p.id] = {
+                ...next[p.id],
+                purchasedCount: p.purchasedCount,
+                isActive: p.isActive,
+              };
+            }
+          }
+          return next;
         });
       } catch {
         // ignore transient network errors
@@ -527,6 +541,11 @@ export function AdminPage() {
   const handleSavePlan = async (planId: string) => {
     const draft = planDrafts[planId];
     if (!draft || !token) return;
+    const cleanTitle = draft.title.trim();
+    if (!cleanTitle) {
+      showToast('Plan name cannot be empty.');
+      return;
+    }
     const res = await fetch(`/api/admin/plans/${planId}`, {
       method: 'PUT',
       headers: {
@@ -534,7 +553,7 @@ export function AdminPage() {
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({
-        title: draft.title,
+        title: cleanTitle,
         price: Number(draft.price),
         dailyIncome: Number(draft.dailyIncome),
         cycleDays: Number(draft.cycleDays),
@@ -546,8 +565,14 @@ export function AdminPage() {
       showToast(data.error || 'Failed to update plan.');
       return;
     }
+    if (data.plan) {
+      setPlanDrafts((prev) => ({
+        ...prev,
+        [planId]: data.plan as InvestmentPlan,
+      }));
+    }
     void broadcastSyncSignal('admin');
-    showToast(`${draft.title} updated & pushed live!`);
+    showToast(`${cleanTitle} updated & pushed live!`);
     void fetchDashboard();
   };
 
@@ -1727,13 +1752,31 @@ export function AdminPage() {
                 key={plan.id}
                 className="bg-white rounded-2xl p-5 border border-slate-100 shadow-sm space-y-3"
               >
-                <div className="flex items-center justify-between">
-                  <h3 className="text-[16px] font-bold text-slate-900">
-                    {plan.title}
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-[16px] font-bold text-slate-900 truncate">
+                    {plan.title || 'Untitled Plan'}
                   </h3>
-                  <span className="text-[12px] font-bold text-[#067b48] bg-emerald-50 px-2.5 py-1 rounded-full">
+                  <span className="text-[12px] font-bold text-[#067b48] bg-emerald-50 px-2.5 py-1 rounded-full shrink-0">
                     Sold: {plan.purchasedCount}
                   </span>
+                </div>
+
+                <div className="text-[12.5px]">
+                  <label className="block text-slate-500 font-semibold mb-1">
+                    Plan Name
+                  </label>
+                  <input
+                    type="text"
+                    value={plan.title}
+                    onChange={(e) =>
+                      setPlanDrafts((prev) => ({
+                        ...prev,
+                        [plan.id]: { ...plan, title: e.target.value },
+                      }))
+                    }
+                    placeholder="Enter custom plan name"
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 font-bold text-slate-900 focus:outline-none focus:border-[#067b48]"
+                  />
                 </div>
 
                 <div className="grid grid-cols-2 gap-3 text-[12.5px]">

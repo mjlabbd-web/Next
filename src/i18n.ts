@@ -123,7 +123,7 @@ export const TRANSLATIONS = {
     myActivePlans: 'My Active Plans',
     noActivePlans: 'No Active Plans Yet',
     noActivePlansDesc:
-      'Choose a Santander plan to start earning daily automatic payouts directly to your Profit balance.',
+      'Choose an investment plan to start earning daily automatic payouts directly to your Profit balance.',
     browsePlans: 'Browse Plans',
     running: 'Running',
     cycleProgress: 'Cycle Progress',
